@@ -59,7 +59,7 @@ nav a[aria-current]{border-color:var(--red)}
 @media(max-width:520px){.line{grid-template-columns:repeat(2,minmax(0,1fr))}}
 
 section{padding-block:clamp(26px,4vw,44px)}section+section{border-top:1.5px solid var(--line)}
-main>section:last-child{padding-bottom:calc(clamp(26px,4vw,44px) + env(safe-area-inset-bottom))}
+.credit{border-top:1.5px solid var(--line);padding-block:18px calc(24px + env(safe-area-inset-bottom));font-size:14px;color:var(--soft)}.credit b{color:var(--ink)}
 .head{background:var(--c);color:var(--note);padding-block:clamp(22px,3vw,36px)}
 .head .wrap{display:grid;grid-template-columns:190px minmax(0,1.2fr) minmax(0,1fr);gap:28px;align-items:center}
 .head p{margin-top:8px;font-size:17px}.head svg.big{width:100%;height:auto;--field:var(--c);--fink:var(--note)}
@@ -82,6 +82,10 @@ details ol,details ul{padding:0 0 14px 20px;max-width:74ch}
 .note{background:color-mix(in srgb,var(--c) 45%,#fff);color:var(--note);padding:12px 13px 4px;margin-top:10px;display:flex;flex-direction:column;gap:4px;overflow-wrap:anywhere}
 .note .pic{width:calc(100% + 26px);margin:-12px -13px 4px;border-radius:0}.note .pic img,.note .pic svg{height:130px}
 .note small,.note .foot{color:#45433b}.note button.text{color:var(--note)}
+.stick{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:14px}.stick .note{margin:0;min-height:150px;padding:13px;border:0;border-radius:0;font-weight:400;text-align:left;align-items:start;box-shadow:0 2px 3px #0002}
+.stick .note b{font:700 19px/1.2 'Barlow Semi Condensed',Barlow,system-ui,sans-serif;max-width:100%;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:4;overflow:hidden}.stick .note small{margin-top:auto;max-width:100%}
+@media(hover:hover){.stick .note:hover{outline:3px solid var(--ink);outline-offset:2px}}
+@media(max-width:1100px){.stick{grid-template-columns:repeat(4,minmax(0,1fr))}}@media(max-width:760px){.stick{grid-template-columns:repeat(3,minmax(0,1fr))}}@media(max-width:520px){.stick{grid-template-columns:repeat(2,minmax(0,1fr))}.stick .note{min-height:112px}}
 @media(max-width:900px){.board{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:460px){.board{grid-template-columns:minmax(0,1fr)}}
 .tag{align-self:start;padding:1px 9px;border-radius:3px;border:1.5px solid currentColor;font-size:14px;font-weight:600}
 .met{color:var(--ok)}.miss,.gap{color:var(--red)}.gap{font-weight:600}

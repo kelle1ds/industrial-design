@@ -1,6 +1,6 @@
 # Setting up accounts and teams
 
-Without this, blank projects and the worked example still work, saved only in the browser. The starter briefs need an account.
+Without this, blank projects, the demonstration projects and the worked example still work, saved only in the browser. The design challenges need an account.
 
 Product Design Studio has its own Supabase project, separate from Design Challenge Studio's. People sign up for each app.
 

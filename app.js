@@ -1,6 +1,6 @@
 /* Product Design Studio. Text and tools live in content.js; this file draws and saves them. */
 {
-const { T, PH, DFM, ALWAYS, HAND, TOOLS, CHALLENGES, CITE, REFS, NOTE, PROMPTS, sample } = window.ID_CONTENT;
+const { T, PH, DFM, ALWAYS, HAND, TOOLS, DEMOS, CHALLENGES, CITE, REFS, NOTE, PROMPTS, sample } = window.ID_CONTENT;
 const $ = i => document.getElementById(i), PN = PH.map(h => h.t);
 const e = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
@@ -131,15 +131,23 @@ const table = (t, p, l) => `<div class="scroll"><table><thead><tr>${t.cols.map(c
 const sorted = (k, p) => T[k].sort ? [...p[k]].sort(T[k].sort) : p[k];
 
 // Ways to begin a project. p is the open project, or null on the page you see after closing one.
+const mine = n => db.projects.some(x => x.name === n) || C?.S.user && shared(C.S.space, n);
 function starters(p) {
-  const go = n => !teamsNow().length && (db.projects.some(x => x.name === n) || C?.S.user && shared(C.S.space, n)) ? 'Continue' : 'Start';
-  return p?.ro ? '' : `<section id="start"><div class="wrap"><div class="tool"><div><h2>Start your own project</h2><p>Bring your own idea or your instructor’s brief, or take one of these. Each starter fills in the brief and nothing else. The research is yours to do.${C?.S.user ? '' : ' The starters need an account, so your work is saved online. A blank project does not.'}</p></div><button id="pnew" class="go" data-act="pnew">Start a blank project</button>${p?.sample && !TP ? '' : '<button id="psample" data-act="psample">See the worked example</button>'}</div>
-  <div class="list">${CHALLENGES.map(([k, n, f, b]) => `<div class="card"><small>${f}</small><h3>${n}</h3><p>${b.problem}</p><div class="foot">${p?.name === n && !teamsNow().length ? 'Open now' : !C ? 'Needs an account' : !C.S.user ? `<button id="ch-${k}" data-act="acct" aria-label="Sign in to start: ${n}">Sign in to start</button>` : `<button id="ch-${k}" data-act="chal" data-w="${k}" aria-label="${go(n)}: ${n}">${go(n)}</button>`}</div></div>`).join('')}</div></div></section>` }
+  if (p?.ro) return '';
+  const card = ([k, n, f, b], btn) => `<div class="card"><small>${f}</small><h3>${n}</h3><p>${b.problem}</p><div class="foot">${btn(k, n)}</div></div>`;
+  const demo = (k, n) => { const go = mine(n) ? 'Continue' : 'Open'; return p?.name === n ? 'Open now' : `<button id="dm-${k}" data-act="demo" data-w="${k}" aria-label="${go}: ${n}">${go}</button>` };
+  const chal = (k, n) => { const go = !teamsNow().length && mine(n) ? 'Continue' : 'Start'; return p?.name === n && !teamsNow().length ? 'Open now' : !C ? 'Needs an account' : !C.S.user ? `<button id="ch-${k}" data-act="acct" aria-label="Sign in to start: ${n}">Sign in to start</button>` : `<button id="ch-${k}" data-act="chal" data-w="${k}" aria-label="${go}: ${n}">${go}</button>` };
+  return `<section id="demos"><div class="wrap"><div class="tool"><div><h2>Demonstration projects</h2><p>Try the app with one of these. No account is needed. The brief is filled in, and the rest is open for you to try. Your copy is saved only in this browser.</p></div>${p?.sample && !TP ? '' : '<button id="psample" data-act="psample">See the worked example</button>'}</div>
+  <div class="list">${DEMOS.map(x => card(x, demo)).join('')}</div></div></section>
+  <section id="challenges"><div class="wrap"><div class="tool"><div><h2>Design Challenges</h2><p>Take one on alone or with your team. The brief is filled in, and the research is yours to do.${C?.S.user ? '' : ' You need an account to start one, so your work is saved online.'}</p><p><b>Have your own idea, or a brief from your instructor?</b> Start a blank project instead.</p></div><button id="pnew" class="go" data-act="pnew">Start a blank project</button></div>
+  <div class="list">${CHALLENGES.map(x => card(x, chal)).join('')}</div></div></section>` }
+// A wall of sticky notes: one for each project, then blank ones that start a new project.
+// Twelve notes, or a multiple of twelve, fill every row at 6, 4, 3 or 2 across.
 function closedView() {
-  const row = (n, note, a, id) => `<div class="proj"><b>${e(n)}${note ? ` <small>${e(note)}</small>` : ''}</b><button data-act="${a}" data-id="${e(id)}">Open</button></div>`, s = C?.S.user && C.S.space;
-  const on = C?.S.user ? [...C.S.classes.map(k => row(k.name, 'class you teach', 'kopen', k.id)), ...alive(s).map(p => row(p.name, 'in your account', 'topen', p.id)), ...C.S.teams.flatMap(t => alive(t).map(p => row(p.name, t.name, 'topen', p.id)))] : [];
-  return `<div class="hero"><div class="wrap"><h1>No project is open</h1><p>Open one of yours, or start a new one.</p></div></div>
-  <section id="mineall"><div class="wrap"><div class="tool"><div><h2>Your projects</h2><p>${C && !C.S.user ? 'These are saved in this browser. Sign in to see projects in your account.' : 'Pick up where you left off.'}</p></div>${C && !C.S.user ? '<button data-act="acct">Sign in</button>' : ''}<button data-act="projects">Manage projects</button></div>${on.join('')}${db.projects.map(p => row(p.name, p.sample ? 'worked example' : 'in this browser', 'popen', p.id)).join('')}</div></section>${starters(null)}` }
+  const list = [...(C?.S.user ? [...C.S.classes.map(k => [k.name, 'Class you teach', 'kopen', k.id]), ...alive(C.S.space).map(p => [p.name, 'In your account', 'topen', p.id]), ...C.S.teams.flatMap(t => alive(t).map(p => [p.name, t.name, 'topen', p.id]))] : []), ...db.projects.map(p => [p.name, p.sample ? 'Worked example' : 'In this browser', 'popen', p.id])];
+  const color = i => `style="--c:${PH[i * 3 % PH.length].c}"`, blanks = 12 - list.length % 12;
+  return `<section id="mineall"><div class="wrap"><div class="tool"><div><h1>No project is open</h1><p>Open one of your projects, or use a blank note to start a new one.${C && !C.S.user ? ' Sign in to see the projects in your account.' : ''}</p></div></div>
+  <div class="stick">${list.map(([n, s, act, id], i) => `<button class="note" ${color(i)} data-act="${act}" data-id="${e(id)}" aria-label="Open ${e(n)}, ${e(s)}"><b>${e(n)}</b><small>${e(s)}</small></button>`).join('')}${Array.from({ length: blanks }, (_, i) => `<button class="note blank" ${color(list.length + i)} data-act="pnew" title="Start a new project" ${i ? 'tabindex="-1" aria-hidden="true"' : 'aria-label="Start a new project"'}></button>`).join('')}</div></div></section>${starters(null)}` }
 
 function home(p) {
   const nx = PH.flatMap(h => h.ck.map(c => [h, c])).find(([, c]) => !c[2](p, u)), start = starters(p);
@@ -577,6 +585,10 @@ const ACT = {
   popen(d) { dlg.close(); leaveTeam(); db.cur = d.id; tabs = {}; save(); draw(); goHome() },
   pdel(d) { dlg.close(); undo.push(JSON.stringify(db)); db.projects = db.projects.filter(p => p.id !== d.id); save(); draw(); toast('Project deleted', 'undol') },
   psample() { const x = db.projects.find(p => p.sample); if (x) return ACT.popen({ id: x.id }); dlg.close(); leaveTeam(); change(() => addProject(clean(sample(day)))); goHome() },
+  // Opens the copy you already have, in this browser or in your account, before making a new one here.
+  demo(d, b) { const c = DEMOS.find(x => x[0] === d.w), x = db.projects.find(p => p.name === c[1]), on = C?.S.user && shared(C.S.space, c[1]);
+    if (x) return ACT.popen({ id: x.id }); if (on) return act(b.closest('.card'), async () => { await openTeam(on.id); goHome() });
+    leaveTeam(); change(() => addProject(clean({ name: c[1], brief: c[3], given: true, team: [C?.S.user && C.S.name || 'Me'] }))); goHome() },
   chal(d, b) { if (!C?.S.user) return; const c = CHALLENGES.find(x => x[0] === d.w);
     return C.S.teams.length ? where(`Start “${c[1]}”`, 'Who is it for? If your team has already started it, you will join that copy.', 'chalgo', `data-w="${d.w}"`) : act(b.closest('.card'), () => startOnline('', c)) },
   psave: async () => saveFile(slug(cur()) + '.json', await backup(cur()), 'application/json'), pcopy: async () => copy(await backup(cur())), pimport: () => importText($('paste').value),

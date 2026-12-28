@@ -2,7 +2,7 @@
 
 A web app that walks product design and industrial design students through a project in seven phases. It is a companion to Design Challenge Studio and works the same way, with tools for visual and physical work.
 
-**Status:** early prototype. Blank projects and the worked example work without an account, saving in the browser. The starter briefs need an account. Signing in also adds online projects and teams.
+**Status:** early prototype. Blank projects, the demonstration projects and the worked example work without an account, saving in the browser. The design challenges need an account. Signing in also adds online projects and teams.
 
 ## Tools in each phase
 
@@ -20,7 +20,7 @@ Each phase also lists common tools, from markers and foam to Alias, Rhino, Solid
 
 Pictures can be uploaded, taken with a phone or pasted. They are shrunk, then kept in the browser or, for online projects, in private storage. Backups and Word downloads include them.
 
-One worked example is included, a watering can. Its people, numbers and quotes are made up. Four starter briefs fill in the brief only.
+One worked example is included, a watering can. Its people, numbers and quotes are made up. Two demonstration projects and two design challenges come with only the brief filled in.
 
 ## Run it
 
@@ -30,7 +30,7 @@ Put the files on any web server, or open `index.html` in a browser. There is not
 
 - `index.html`: the page
 - `style.css`: how it looks
-- `content.js`: phases, instructions, checklists, starter briefs, software list, references and the worked example. Edit this file to change what is taught.
+- `content.js`: phases, instructions, checklists, demonstration projects, design challenges, software list, references and the worked example. Edit this file to change what is taught.
 - `app.js`: drawing, saving, pictures, Word files and the account screens
 - `cloud.js`: accounts, teams and syncing
 - `config.js`: which Supabase project to use
