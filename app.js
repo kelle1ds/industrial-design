@@ -24,21 +24,32 @@ const u = {
 const score = (p, c) => { const mx = p.crit.reduce((s, r) => s + 5 * r.weight, 0); return mx ? Math.round(p.crit.reduce((s, r) => s + (p.scores[r.id + '|' + c.id] || 0) * r.weight, 0) / mx * 100) : 0 };
 const scored = (p, c) => p.crit.every(r => p.scores[r.id + '|' + c.id]);
 
-/* ---------- Drawings. The sample can, in five drawing styles, and one drawing for each phase. ---------- */
+/* ---------- Drawings. The worked examples, in five drawing styles, and one drawing for each phase. ----------
+   b, s and h are the body, the second part and the tube. x moves h, s and b apart in the exploded view and joins them with a dashed line.
+   r holds the colors of the render: light, middle and dark body, the second part, then the tube's edge and middle. */
 const CAN = {
   A: { b: 'M72 62H128L137 126H63Z', s: 'M67 102C40 98 38 62 18 46L25 38C45 54 50 82 70 84Z', h: 'M127 66C170 52 178 108 135 112' },
   B: { b: 'M58 126C48 92 68 80 98 80H122C142 80 150 100 142 126Z', s: 'M59 112C34 104 32 66 12 50L19 42C42 58 46 88 66 90Z', h: 'M68 88C54 -4 146 -4 134 86' },
   C: { b: 'M72 34H112Q122 34 122 44V126H62V44Q62 34 72 34Z', s: 'M63 114C40 108 40 62 26 34L34 30C50 58 50 92 63 96Z', h: 'M80 52H104' },
-  D: { b: 'M74 126C62 96 84 82 86 50H108C110 82 132 96 120 126Z', s: 'M88 58C70 40 48 34 22 42L21 34C52 24 82 28 98 50Z', h: '' } };
+  D: { b: 'M74 126C62 96 84 82 86 50H108C110 82 132 96 120 126Z', s: 'M88 58C70 40 48 34 22 42L21 34C52 24 82 28 98 50Z', h: '' },
+  E: { b: 'M88 56H112V120H88Z', s: 'M78 28H122L112 56H88Z', h: 'M72 122H128' },
+  F: { b: 'M70 90H130V116Q130 126 120 126H80Q70 126 70 116Z', s: 'M80 58H120Q128 58 128 66V90H72V66Q72 58 80 58Z', h: 'M84 60C66 4 134 4 116 60', x: [-6, 6, 24, 'M84 46V62M116 46V62M84 92V112M116 92V112'], r: ['#5b7c9b', '#2f4a63', '#1b2c3d', '#ffe9b0', '#a85a12', '#ee9238'], hi: 'M78 97V114' },
+  G: { b: 'M52 104H148Q156 104 156 112V118Q156 126 148 126H52Q44 126 44 118V112Q44 104 52 104Z', s: 'M58 104C62 72 138 72 142 104Z', h: '' },
+  H: { b: 'M84 90H116V126H84Z', s: 'M88 90V40Q88 26 100 26Q112 26 112 40V90Z', h: '' },
+  J: { b: 'M50 42Q50 26 66 24H134Q150 26 150 42Q150 56 134 57H66Q50 56 50 42Z', s: 'M68 106H132V118H68Z', h: 'M60 50C54 86 58 108 74 112M140 50C146 86 142 108 126 112', x: [10, 27, -9, 'M62 50V62M138 50V62M84 121V133M116 121V133'], r: ['#5fa58d', '#2c6b57', '#173c30', '#d5d9dc', '#6d7478', '#bcc2c6'], hi: 'M64 34Q80 30 112 31' },
+  K: { b: 'M22 80Q22 62 42 60H108Q122 64 122 80Q122 96 108 100H42Q22 98 22 80Z', s: 'M122 73H172Q182 80 172 87H122Z', h: '' },
+  L: { b: 'M52 96C52 62 148 62 148 96Q148 104 140 104H60Q52 104 52 96Z', s: 'M76 104H124V115H76Z', h: 'M74 76C74 32 126 32 126 76' },
+  M: { b: 'M89 68H111V118Q111 128 100 128Q89 128 89 118Z', s: 'M64 26H136V37H64Z', h: 'M69 36C70 58 88 60 97 72M131 36C130 58 112 60 103 72' } };
 let sid = 0;
 function canArt(v, st, bg) {
-  const c = CAN[v] || CAN.B, id = 'g' + (++sid), ink = bg ? 'var(--fink)' : '#1b1a17', pap = bg || '#fffdf4';
+  const c = CAN[v] || CAN.B, can = 'ABCD'.includes(v), id = 'g' + (++sid), ink = bg ? 'var(--fink)' : '#1b1a17', pap = bg || '#fffdf4';
   const tube = (w, a, b) => c.h ? `<path d="${c.h}" fill="none" stroke="${a}" stroke-width="${w}" stroke-linecap="round"/><path d="${c.h}" fill="none" stroke="${b}" stroke-width="${w - 3.4}" stroke-linecap="round"/>` : '';
   if (st === 'thumb') return `<g fill="none" stroke="${ink}" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"><path d="${c.h}" stroke-width="3.4"/><path d="${c.b}" fill="${pap}"/><path d="${c.s}" fill="${pap}"/>${v === 'C' ? `<path d="${c.h}" stroke-width="7"/>` : v === 'D' ? '<path d="M88 74q9 6 18 0"/>' : ''}</g>`;
-  if (st === 'foam' || st === 'render') { const f = st === 'foam', a = f ? '#9fd0ee' : '#e0604a', b = f ? '#5f9fca' : '#96281a';
-    return `<defs><linearGradient id="${id}" x1="0" x2="1" y1="0" y2=".35"><stop stop-color="${a}"/><stop offset="${f ? '.62' : '.4'}" stop-color="${f ? '#8cc4e8' : '#c8452f'}"/>${f ? '<stop offset=".62" stop-color="#74b1da"/>' : ''}<stop offset="1" stop-color="${b}"/></linearGradient></defs><ellipse cx="108" cy="128" rx="${f ? 56 : 66}" ry="5" fill="#0003"/>${f ? tube(5, '#5b5a55', '#a9a79e') : tube(8.5, '#7d2418', '#a8382a')}<path d="${c.s}" fill="${f ? '#7db9e0' : '#b83c28'}"/><path d="${c.b}" fill="url(#${id})"/>${f ? `<path d="M84 126C78 104 86 90 98 81" fill="none" stroke="#5f9fca" stroke-width="1.6"/>` : `<path d="M69 116C64 98 76 88 96 86" fill="none" stroke="#f3a898" stroke-width="3" stroke-linecap="round" opacity=".8"/>`}` }
+  if (st === 'foam' || st === 'render') { const f = st === 'foam', k = c.r || ['#e0604a', '#c8452f', '#96281a', '#b83c28', '#7d2418', '#a8382a'], a = f ? '#9fd0ee' : k[0], b = f ? '#5f9fca' : k[2];
+    return `<defs><linearGradient id="${id}" x1="0" x2="1" y1="0" y2=".35"><stop stop-color="${a}"/><stop offset="${f ? '.62' : '.4'}" stop-color="${f ? '#8cc4e8' : k[1]}"/>${f ? '<stop offset=".62" stop-color="#74b1da"/>' : ''}<stop offset="1" stop-color="${b}"/></linearGradient></defs><ellipse cx="108" cy="128" rx="${f ? 56 : 66}" ry="5" fill="#0003"/>${f ? tube(5, '#5b5a55', '#a9a79e') : tube(8.5, k[4], k[5])}<path d="${c.s}" fill="${f ? '#7db9e0' : k[3]}"/><path d="${c.b}" fill="url(#${id})"/>${!can ? f || !c.hi ? '' : `<path d="${c.hi}" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" opacity=".45"/>` : f ? `<path d="M84 126C78 104 86 90 98 81" fill="none" stroke="#5f9fca" stroke-width="1.6"/>` : `<path d="M69 116C64 98 76 88 96 86" fill="none" stroke="#f3a898" stroke-width="3" stroke-linecap="round" opacity=".8"/>`}` }
+  if (st === 'blow' && c.x) return `<g transform="translate(17 9) scale(.83)"><g fill="${pap}" stroke="${ink}" stroke-width="2.4" stroke-linejoin="round"><g transform="translate(0 ${c.x[0]})">${tube(9, ink, pap)}</g><path transform="translate(0 ${c.x[1]})" d="${c.s}"/><path transform="translate(0 ${c.x[2]})" d="${c.b}"/></g><path d="${c.x[3]}" stroke="#c8321c" stroke-width="1.7" stroke-dasharray="4 4" fill="none"/></g>`;
   if (st === 'blow') return `<g fill="${pap}" stroke="${ink}" stroke-width="2" stroke-linejoin="round"><g transform="translate(6 1) scale(.92 .74)">${tube(9, ink, pap)}</g><path transform="translate(-8 -2)" d="${c.s}"/><path transform="translate(6 6)" d="${c.b}"/></g><g stroke="#c8321c" stroke-width="1.4" stroke-dasharray="4 4" fill="none"><path d="M71 68V94M130 66V90M60 98L70 104"/></g><g fill="#c8321c"><circle cx="71" cy="80" r="2.2"/><circle cx="130" cy="78" r="2.2"/></g>`;
-  return `<g stroke="#4d92c4" stroke-width="1" opacity=".75"><path d="M4 126H196M100 6V138M40 80H164" stroke-dasharray="6 4"/></g>${tube(9, ink, pap)}<g fill="${pap}" stroke="${ink}" stroke-width="2.3" stroke-linejoin="round"><path d="${c.s}"/><path d="${c.b}"/></g><g fill="none" stroke="${ink}" stroke-width="1" opacity=".55" transform="rotate(-1.2 100 90) translate(1 -1)"><path d="${c.b}"/><path d="${c.s}"/></g><g stroke="${ink}" stroke-width="1.1" opacity=".6"><path d="M118 122l14-24M112 122l16-28M124 122l10-17"/></g>`;
+  return `<g stroke="#4d92c4" stroke-width="1" opacity=".75"><path d="M4 126H196M100 6V138M40 80H164" stroke-dasharray="6 4"/></g>${tube(9, ink, pap)}<g fill="${pap}" stroke="${ink}" stroke-width="2.3" stroke-linejoin="round"><path d="${c.s}"/><path d="${c.b}"/></g><g fill="none" stroke="${ink}" stroke-width="1" opacity=".55" transform="rotate(-1.2 100 90) translate(1 -1)"><path d="${c.b}"/><path d="${c.s}"/></g>${can ? `<g stroke="${ink}" stroke-width="1.1" opacity=".6"><path d="M118 122l14-24M112 122l16-28M124 122l10-17"/></g>` : ''}`;
 }
 const svg = (inner, label, cls = '') => `<svg class="${cls}" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 140" width="600" height="420" ${label ? `role="img" aria-label="${e(label)}"` : 'aria-hidden="true"'}>${inner}</svg>`;
 function stage(i, cls) {
@@ -76,7 +87,7 @@ async function fit(src) { const i = await loadImg(src), c = document.createEleme
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 // The picture as a data URL, from this browser or from the open online project. Empty if it cannot be had.
 async function picData(id) { if (!TP) return PIC.get(id) || ''; const b = UUID.test(id) && await C.picBlob(id); return b ? new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = () => no(r.error); r.readAsDataURL(b) }) : '' }
-const drawn = id => /^svg:([ABCD]):(line|thumb|foam|render|blow)$/.exec(id || '');
+const drawn = id => /^svg:([A-HJ-M]):(line|thumb|foam|render|blow)$/.exec(id || '');
 function picture(id, alt) { const m = drawn(id); if (m) return svg('<rect width="200" height="140" fill="#fffdf4"/>' + canArt(m[1], m[2]), alt);
   if (TP) { if (!UUID.test(id)) return ''; const s = C.pic(id); return s.url ? `<img src="${s.url}" alt="${e(alt)}">` : `<span class="wait" data-pic="${id}" data-alt="${e(alt)}">${s.bad ? 'Picture not available' : 'Loading picture…'}</span>` }
   const d = PIC.get(id); return d ? `<img src="${d}" alt="${e(alt)}">` : '' }
@@ -125,30 +136,23 @@ function change(fn, quiet) {
 /* ---------- Views ---------- */
 const tick = on => `<svg viewBox="0 0 20 20" role="img" aria-label="${on ? 'Done' : 'Not done'}"><rect x="1.5" y="1.5" width="17" height="17" fill="${on ? '#1b1a17' : 'none'}" stroke="#1b1a17" stroke-width="2"/>${on ? '<path d="M5 10.5l3.4 3.4L15 6.5" fill="none" stroke="#fff" stroke-width="2.4"/>' : ''}</svg>`;
 const goBtn = (k, txt, cls = '') => `<button id="go-${k}" class="${cls}" data-act="tool" data-k="${k}">${txt}</button>`;
-const route = () => { const h = location.hash.slice(1); return PH.some(p => p.id === h) || ['toolbox', 'case-study'].includes(h) || h === 'comments' && talks() ? h : h.startsWith('class/') && C?.S.classes.some(k => k.id === h.slice(6)) ? 'class' : h === 'admin' && C?.S.role.developer ? 'admin' : h === 'closed' && !TP ? 'closed' : 'overview' };
+const route = () => { const h = location.hash.slice(1); return PH.some(p => p.id === h) || ['toolbox', 'case-study'].includes(h) || h === 'comments' && talks() ? h : h.startsWith('class/') && C?.S.classes.some(k => k.id === h.slice(6)) ? 'class' : h === 'admin' && C?.S.role.developer ? 'admin' : 'overview' };
 const done = (h, p) => h.ck.map(c => !!c[2](p, u));
 const table = (t, p, l) => `<div class="scroll"><table><thead><tr>${t.cols.map(c => `<th scope="col">${c[0]}</th>`).join('')}</tr></thead><tbody>${l.map(x => `<tr>${t.row(x, p, u).map(c => `<td>${e(c)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
 const sorted = (k, p) => T[k].sort ? [...p[k]].sort(T[k].sort) : p[k];
 
-// Ways to begin a project. p is the open project, or null on the page you see after closing one.
+// Ways to begin a project. p is the open project.
+const CANNED = sample(day).name, isDemo = (p, n) => p?.name === n && p.sample;
 const mine = n => db.projects.some(x => x.name === n) || C?.S.user && shared(C.S.space, n);
 function starters(p) {
   if (p?.ro) return '';
   const card = ([k, n, f, b], btn) => `<div class="card"><small>${f}</small><h3>${n}</h3><p>${b.problem}</p><div class="foot">${btn(k, n)}</div></div>`;
-  const demo = (k, n) => { const go = mine(n) ? 'Continue' : 'Open'; return p?.name === n ? 'Open now' : `<button id="dm-${k}" data-act="demo" data-w="${k}" aria-label="${go}: ${n}">${go}</button>` };
+  const demo = (k, n) => { const go = db.projects.some(x => isDemo(x, n)) ? 'Continue' : 'Open'; return isDemo(p, n) && !TP ? 'Open now' : `<button id="dm-${k}" data-act="demo" data-w="${k}" aria-label="${go}: ${n}">${go}</button>` };
   const chal = (k, n) => { const go = !teamsNow().length && mine(n) ? 'Continue' : 'Start'; return p?.name === n && !teamsNow().length ? 'Open now' : !C ? 'Needs an account' : !C.S.user ? `<button id="ch-${k}" data-act="acct" aria-label="Sign in to start: ${n}">Sign in to start</button>` : `<button id="ch-${k}" data-act="chal" data-w="${k}" aria-label="${go}: ${n}">${go}</button>` };
-  return `<section id="demos"><div class="wrap"><div class="tool"><div><h2>Demonstration projects</h2><p>Try the app with one of these. No account is needed. The brief is filled in, and the rest is open for you to try. Your copy is saved only in this browser.</p></div>${p?.sample && !TP ? '' : '<button id="psample" data-act="psample">See the worked example</button>'}</div>
+  return `<section id="demos"><div class="wrap"><div class="tool"><div><h2>Demonstration projects</h2><p>Try the app with one of these. Each is worked through all seven phases, with a few steps left for you to finish. No account is needed. Your copy is saved only in this browser.</p></div>${p?.name === CANNED && !TP ? '' : '<button id="psample" data-act="psample">Open the watering can</button>'}</div>
   <div class="list">${DEMOS.map(x => card(x, demo)).join('')}</div></div></section>
   <section id="challenges"><div class="wrap"><div class="tool"><div><h2>Design Challenges</h2><p>Take one on alone or with your team. The brief is filled in, and the research is yours to do.${C?.S.user ? '' : ' You need an account to start one, so your work is saved online.'}</p><p><b>Have your own idea, or a brief from your instructor?</b> Start a blank project instead.</p></div><button id="pnew" class="go" data-act="pnew">Start a blank project</button></div>
   <div class="list">${CHALLENGES.map(x => card(x, chal)).join('')}</div></div></section>` }
-// A wall of sticky notes: one for each project, then blank ones that start a new project.
-// Twelve notes, or a multiple of twelve, fill every row at 6, 4, 3 or 2 across.
-function closedView() {
-  const list = [...(C?.S.user ? [...C.S.classes.map(k => [k.name, 'Class you teach', 'kopen', k.id]), ...alive(C.S.space).map(p => [p.name, 'In your account', 'topen', p.id]), ...C.S.teams.flatMap(t => alive(t).map(p => [p.name, t.name, 'topen', p.id]))] : []), ...db.projects.map(p => [p.name, p.sample ? 'Worked example' : 'In this browser', 'popen', p.id])];
-  const color = i => `style="--c:${PH[i * 3 % PH.length].c}"`, blanks = 12 - list.length % 12;
-  return `<section id="mineall"><div class="wrap"><div class="tool"><div><h1>No project is open</h1><p>Open one of your projects, or use a blank note to start a new one.${C && !C.S.user ? ' Sign in to see the projects in your account.' : ''}</p></div></div>
-  <div class="stick">${list.map(([n, s, act, id], i) => `<button class="note" ${color(i)} data-act="${act}" data-id="${e(id)}" aria-label="Open ${e(n)}, ${e(s)}"><b>${e(n)}</b><small>${e(s)}</small></button>`).join('')}${Array.from({ length: blanks }, (_, i) => `<button class="note blank" ${color(list.length + i)} data-act="pnew" title="Start a new project" ${i ? 'tabindex="-1" aria-hidden="true"' : 'aria-label="Start a new project"'}></button>`).join('')}</div></div></section>${starters(null)}` }
-
 function home(p) {
   const nx = PH.flatMap(h => h.ck.map(c => [h, c])).find(([, c]) => !c[2](p, u)), start = starters(p);
   return `<div class="hero"><div class="wrap"><h1>${e(p.name)}</h1><p>${e(p.brief.problem) || 'Start with the brief: what is the problem, and who has it?'}</p>
@@ -224,12 +228,12 @@ function caseStudy(p) {
 const caseView = p => `<section class="noprint"><div class="wrap"><div class="tool" style="margin:0"><div><h2>Case study draft</h2><p>Built from what you recorded, in the order a portfolio reviewer expects. Cut it hard before you show it.</p></div><div class="row"><button id="copyr" class="go" data-act="copyr">Copy the text</button>${canSave ? '<button id="wordall" data-act="word">Download everything (Word)</button>' : ''}</div></div></div></section><section><div class="wrap"><article class="report" id="rep">${caseStudy(p)}</article></div></section>`;
 
 function draw() {
-  const p = cur(), r = route(), was = document.activeElement, f = was?.id, at = was && /^(TEXTAREA|INPUT)$/.test(was.tagName) && was.type !== 'checkbox' ? [was.selectionStart, was.selectionEnd, was.scrollTop] : null, apart = ['class', 'admin', 'closed'].includes(r); if (!TP) db.cur = p.id; later = false;
-  $('mel').hidden = !!TP || r === 'closed'; $('pclose').hidden = apart; $('acct').hidden = !C; $('acct').textContent = C?.S.user ? C.S.name || 'Account' : 'Sign in'; syncText(); document.querySelector('nav').hidden = apart;
-  $('projects').textContent = apart ? 'Projects' : 'Projects: ' + p.name; $('undo').disabled = r === 'closed' || !(TP ? tundo : undo).length;
+  const p = cur(), r = route(), was = document.activeElement, f = was?.id, at = was && /^(TEXTAREA|INPUT)$/.test(was.tagName) && was.type !== 'checkbox' ? [was.selectionStart, was.selectionEnd, was.scrollTop] : null, apart = ['class', 'admin'].includes(r); if (!TP) db.cur = p.id; later = false;
+  $('mel').hidden = !!TP; $('pclose').hidden = apart || p.sample && !TP; $('acct').hidden = !C; $('acct').textContent = C?.S.user ? C.S.name || 'Account' : 'Sign in'; syncText(); document.querySelector('nav').hidden = apart;
+  $('projects').textContent = apart ? 'Projects' : 'Projects: ' + p.name; $('undo').disabled = !(TP ? tundo : undo).length;
   $('me').innerHTML = p.team.map(t => `<option ${t === me() ? 'selected' : ''}>${e(t)}</option>`).join('');
   const x = $('nav').scrollLeft; $('nav').innerHTML = [['overview', 'Challenge'], ...PH.map(h => [h.id, h.t]), ['toolbox', 'Toolbox'], ['case-study', 'Case study'], ...(talks() ? [['comments', 'Comments' + (n => n ? ` (${n})` : '')(new Set(p.comments.filter(c => !c.done).map(c => c.kind + '\n' + c.target)).size)]] : [])].map(n => `<a id="nav-${n[0]}" href="#${n[0]}" ${n[0] === r ? 'aria-current="page"' : ''}>${n[1]}</a>`).join(''); $('nav').scrollLeft = x;
-  $('main').innerHTML = r === 'closed' ? closedView() : r === 'admin' ? adminView() : r === 'class' ? classView(location.hash.slice(7)) : r === 'comments' ? comments() : r === 'overview' ? home(p) : r === 'toolbox' ? toolbox() : r === 'case-study' ? caseView(p) : phase(PH.find(h => h.id === r), p);
+  $('main').innerHTML = r === 'admin' ? adminView() : r === 'class' ? classView(location.hash.slice(7)) : r === 'comments' ? comments() : r === 'overview' ? home(p) : r === 'toolbox' ? toolbox() : r === 'case-study' ? caseView(p) : phase(PH.find(h => h.id === r), p);
   if (p.ro && !apart) { const q = c => $('main').querySelectorAll(c); for (const b of q('.map [data-act=edit]')) b.removeAttribute('data-act'); for (const b of q('[data-act=add],[data-act=edit],[data-act=sched],[data-act=tosketch]')) b.remove(); for (const b of q('[data-act=vote],[data-act=choose],[data-act=mix],[data-set],[data-cell],[data-tick]')) b.disabled = true }
   if (f && !dlg.open) { const b = $(f); b?.focus({ preventScroll: true }); if (at && b?.setSelectionRange && at[0] !== null) { b.setSelectionRange(at[0], at[1]); b.scrollTop = at[2] } } }
 function open(k) { const h = PH.find(x => x.tools.includes(k)); tabs[h.id] = k; if (route() === h.id) draw(); else location.hash = h.id }
@@ -287,10 +291,10 @@ async function takePic(file) { const f = form; if (!file || !$('f-pic')) return;
 document.addEventListener('paste', ev => { const f = [...ev.clipboardData?.files || []].find(x => x.type.startsWith('image/')); if (f && form && $('f-pic')) { ev.preventDefault(); takePic(f) } });
 // Shows the menu at once, then again if the server has news and nothing has been typed yet.
 function projects(fresh) {
-  const on = C?.S.user, shut = route() === 'closed';
+  const on = C?.S.user;
   if (on && fresh !== true) { const seen = () => JSON.stringify([C.S.teams, C.S.space, C.S.classes, C.S.role, C.S.waiting]), was = seen(); C.loadTeams().then(() => { if (dlg.open && $('tjoin') && seen() !== was && ![...dlg.querySelectorAll('input:not([type=file]),textarea')].some(i => i.value)) { const y = dlg.scrollTop; projects(true); dlg.scrollTop = y } }).catch(() => { }) }
-  show(`<div class="stackd"><h2 id="dt">Projects</h2>${teamsHtml()}<h3>In this browser</h3><p class="soft">Saved only in this browser. ${on ? 'Copy one online to open it on other computers or share it with a team.' : 'Teammates cannot see them unless you send a backup file, which includes the pictures.'}</p><div>${db.projects.map(p => { const open = !TP && !shut && p.id === cur().id; return `<div class="proj"><b>${e(p.name)}${open ? ' <small>(open)</small>' : ''}</b>${open ? `<button data-act="pedit" data-id="${e(p.id)}">Name and team</button>` : `<button data-act="popen" data-id="${e(p.id)}">Open</button>`}${on ? `<button data-act="copyto" data-id="${e(p.id)}">Copy online</button>` : ''}${db.projects.length > 1 ? `<button class="text" data-act="pdel" data-id="${e(p.id)}">Delete</button>` : ''}</div>` }).join('')}</div>
-  <div class="row">${on ? '' : '<button class="go" data-act="pnew">Start a blank project</button>'}<button data-act="psample">Open the worked example</button></div>${shut ? '<h3>Open a backup</h3>' : `<h3>Back up or move “${e(cur().name)}”</h3><div class="row">${canSave ? '<button data-act="psave">Download a backup</button>' : ''}<button data-act="pcopy">Copy backup text</button></div>`}
+  show(`<div class="stackd"><h2 id="dt">Projects</h2>${teamsHtml()}<h3>In this browser</h3><p class="soft">Saved only in this browser. ${on ? 'Copy one online to open it on other computers or share it with a team.' : 'Teammates cannot see them unless you send a backup file, which includes the pictures.'}</p><div>${db.projects.map(p => { const open = !TP && p.id === cur().id; return `<div class="proj"><b>${e(p.name)}${open ? ' <small>(open)</small>' : ''}</b>${open ? `<button data-act="pedit" data-id="${e(p.id)}">Name and team</button>` : `<button data-act="popen" data-id="${e(p.id)}">Open</button>`}${on ? `<button data-act="copyto" data-id="${e(p.id)}">Copy online</button>` : ''}${db.projects.length > 1 ? `<button class="text" data-act="pdel" data-id="${e(p.id)}">Delete</button>` : ''}</div>` }).join('')}</div>
+  <div class="row">${on ? '' : '<button class="go" data-act="pnew">Start a blank project</button>'}<button data-act="psample">Open the watering can example</button></div><h3>Back up or move “${e(cur().name)}”</h3><div class="row">${canSave ? '<button data-act="psave">Download a backup</button>' : ''}<button data-act="pcopy">Copy backup text</button></div>
   <label for="file">Open a backup file<input id="file" type="file" accept=".json,application/json"></label><label for="paste">Or paste backup text<textarea id="paste"></textarea></label><p id="perr" class="gap" role="alert" hidden></p><div class="row"><button data-act="pimport">Open pasted text</button><button class="push" data-act="close">Close</button></div></div>`) }
 async function backup(p) {
   const q = clean(p), pics = {}; let lost = 0; if (TP) for (const x of q.ideas) x.votes = [];
@@ -337,7 +341,7 @@ async function loadAdmin() {
 function usageHtml(x, rows) {
   if (!x) return '<p class="gap">The usage numbers could not be loaded. Press Refresh to try again.</p>';
   const n = +x.projects, sub = 'margin:22px 0 8px';
-  return `<p class="soft">Online work only. Visitors who don’t sign in, projects kept in one browser and copies of the worked example are not counted. Your own work is.</p>
+  return `<p class="soft">Online work only. Visitors who don’t sign in, projects kept in one browser and copies of the worked examples are not counted. Your own work is.</p>
   <p><b>${plural(n, 'online project')}</b>${n ? `: ${n - x.solo} in teams and ${+x.solo} in people’s own accounts. ${+x.worked7} worked on in the last 7 days, and ${+x.worked30} in the last 30.` : ' so far.'}</p>
   <h3 style="${sub}">Week by week</h3>${rows(['Week starting', 'People who added something', 'New accounts', 'Projects started', 'Cards added'], x.weeks.map((w, i) => `<tr><th scope="row">${u.nice(w.week)}${i ? '' : ' <small>(this week so far)</small>'}</th><td>${+w.people}</td><td>${+w.accounts}</td><td>${+w.projects}</td><td>${+w.cards}</td></tr>`))}
   <h3 style="${sub}">How far projects get</h3><p class="soft">A project counts for a phase once something is entered there. Answers that come with a starter brief are left out.</p>${rows(['Phase', 'Projects with work here', 'Cards'], PH.map(h => { const y = x.phases?.[h.id] || { projects: 0, cards: 0 }; return `<tr><th scope="row">${h.t}</th><td>${+y.projects} of ${n}</td><td>${+y.cards}</td></tr>` }))}` }
@@ -580,15 +584,15 @@ const ACT = {
     ACT.undol() },
   undol() { if (!undo.length) return; adopt(JSON.parse(undo.pop())); save(); $('toast').hidden = true; draw() },
   ...TEAM_ACT, projects: () => projects(), pnew: () => C?.S.user ? where('Start a blank project', 'Who is it for?', 'newgo', '', 1) : openForm({}), pedit: d => openForm({ id: d.id }),
-  // Closing never deletes anything. The page it leads to lists every project.
-  pclose() { if (dlg.open) return; const ok = TP ? TP.ro || C.S.status === 'saved' : stored, online = !!TP; leaveTeam(); location.hash = 'closed'; draw(); toast(ok ? 'Project closed. Your work is saved.' : online ? 'Project closed. Your last changes are still being saved, so keep this page open a moment.' : 'Project closed, but this browser is not saving your work. Reopen it and download a backup.') },
+  // Closing never deletes anything. A project is always open, so closing yours opens a demonstration project, which has no Close button.
+  pclose() { if (dlg.open) return; const ok = TP ? TP.ro || C.S.status === 'saved' : stored, online = !!TP; ACT.demo({ w: DEMOS[0][0] }); toast(ok ? 'Project closed. Your work is saved, and it is listed under Projects.' : online ? 'Project closed. Your last changes are still being saved, so keep this page open a moment.' : 'Project closed, but this browser is not saving your work. Reopen it and download a backup.') },
   popen(d) { dlg.close(); leaveTeam(); db.cur = d.id; tabs = {}; save(); draw(); goHome() },
   pdel(d) { dlg.close(); undo.push(JSON.stringify(db)); db.projects = db.projects.filter(p => p.id !== d.id); save(); draw(); toast('Project deleted', 'undol') },
-  psample() { const x = db.projects.find(p => p.sample); if (x) return ACT.popen({ id: x.id }); dlg.close(); leaveTeam(); change(() => addProject(clean(sample(day)))); goHome() },
-  // Opens the copy you already have, in this browser or in your account, before making a new one here.
-  demo(d, b) { const c = DEMOS.find(x => x[0] === d.w), x = db.projects.find(p => p.name === c[1]), on = C?.S.user && shared(C.S.space, c[1]);
-    if (x) return ACT.popen({ id: x.id }); if (on) return act(b.closest('.card'), async () => { await openTeam(on.id); goHome() });
-    leaveTeam(); change(() => addProject(clean({ name: c[1], brief: c[3], given: true, team: [C?.S.user && C.S.name || 'Me'] }))); goHome() },
+  psample() { const x = db.projects.find(p => isDemo(p, CANNED)); if (x) return ACT.popen({ id: x.id }); dlg.close(); leaveTeam(); change(() => addProject(clean(sample(day)))); goHome() },
+  // Opens your copy of a worked example, or makes one. An earlier version filled in only the brief: a copy like that is replaced if nothing was added to it.
+  demo(d) { const c = DEMOS.find(x => x[0] === d.w), x = db.projects.find(p => isDemo(p, c[1])); if (x) return ACT.popen({ id: x.id });
+    const bare = p => p.name === c[1] && p.given && !p.why && LISTS.every(k => !p[k].length) && T.brief.form.every(([k]) => p.brief[k] === c[3][k]);
+    leaveTeam(); change(() => { db.projects = db.projects.filter(p => !bare(p)); addProject(clean(c[4](day))) }); goHome() },
   chal(d, b) { if (!C?.S.user) return; const c = CHALLENGES.find(x => x[0] === d.w);
     return C.S.teams.length ? where(`Start “${c[1]}”`, 'Who is it for? If your team has already started it, you will join that copy.', 'chalgo', `data-w="${d.w}"`) : act(b.closest('.card'), () => startOnline('', c)) },
   psave: async () => saveFile(slug(cur()) + '.json', await backup(cur()), 'application/json'), pcopy: async () => copy(await backup(cur())), pimport: () => importText($('paste').value),
