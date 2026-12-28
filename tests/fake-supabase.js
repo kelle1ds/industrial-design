@@ -98,7 +98,14 @@ export async function makeServer({ pg, as, user }) {
         async signUp({ email, password, options }) { if (accounts.has(email)) return { data: {}, error: { message: 'User already registered' } }; const a = { email, password, id: await user(email, options.data.name) }; accounts.set(email, a); return { data: { session: login(a) }, error: null }; },
         async signInWithPassword({ email, password }) { const a = accounts.get(email); return a?.password === password ? { data: { session: login(a) }, error: null } : { data: {}, error: { message: 'Invalid login credentials' } }; },
         async signOut() { c.uid = null; emit('SIGNED_OUT', null); return { error: null }; },
-        resetPasswordForEmail: async () => ({ data: {}, error: null }), updateUser: async ({ password }) => { for (const a of accounts.values()) if (a.id === c.uid) a.password = password; return { data: {}, error: null }; }
+        resetPasswordForEmail: async () => ({ data: {}, error: null }), getUser: async () => ({ data: { user: { id: c.uid, email: [...accounts.values()].find(a => a.id === c.uid)?.email } }, error: null }),
+        // Like Supabase: a new email waits until the link is opened (c.openLink stands in for that).
+        updateUser: async ({ password, email }) => {
+          const a = [...accounts.values()].find(x => x.id === c.uid); if (password) a.password = password;
+          if (email && accounts.has(email)) return { data: {}, error: { message: 'A user with this email address has already been registered' } };
+          if (email) c.openLink = async () => { accounts.delete(a.email); a.email = email; accounts.set(email, a); await pg.query('update auth.users set email = $1 where id = $2', [email, a.id]); };
+          return { data: { user: { id: a.id, email: a.email, new_email: email } }, error: null };
+        }
       }
     };
     return c;
