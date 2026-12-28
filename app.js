@@ -229,7 +229,7 @@ const caseView = p => `<section class="noprint"><div class="wrap"><div class="to
 
 function draw() {
   const p = cur(), r = route(), was = document.activeElement, f = was?.id, at = was && /^(TEXTAREA|INPUT)$/.test(was.tagName) && was.type !== 'checkbox' ? [was.selectionStart, was.selectionEnd, was.scrollTop] : null, apart = ['class', 'admin'].includes(r); if (!TP) db.cur = p.id; later = false;
-  $('mel').hidden = !!TP; $('pclose').hidden = apart || p.sample && !TP; $('acct').hidden = !C; $('acct').textContent = C?.S.user ? C.S.name || 'Account' : 'Sign in'; syncText(); document.querySelector('nav').hidden = apart;
+  $('mel').hidden = !!TP; $('pclose').hidden = apart || p.sample && !TP; $('acct').hidden = !C; $('acct').textContent = C?.S.user ? C.S.name || 'Account' : 'Sign in'; syncText(); roomText(); document.querySelector('nav').hidden = apart;
   $('projects').textContent = apart ? 'Projects' : 'Projects: ' + p.name; $('undo').disabled = !(TP ? tundo : undo).length;
   $('me').innerHTML = p.team.map(t => `<option ${t === me() ? 'selected' : ''}>${e(t)}</option>`).join('');
   const x = $('nav').scrollLeft; $('nav').innerHTML = [['overview', 'Challenge'], ...PH.map(h => [h.id, h.t]), ['toolbox', 'Toolbox'], ['case-study', 'Case study'], ...(talks() ? [['comments', 'Comments' + (n => n ? ` (${n})` : '')(new Set(p.comments.filter(c => !c.done).map(c => c.kind + '\n' + c.target)).size)]] : [])].map(n => `<a id="nav-${n[0]}" href="#${n[0]}" ${n[0] === r ? 'aria-current="page"' : ''}>${n[1]}</a>`).join(''); $('nav').scrollLeft = x;
@@ -335,8 +335,26 @@ let adm = null, cls = null;
 const when = v => u.nice(iso(new Date(v)));
 async function loadAdmin() {
   const mine = adm = { data: adm?.data, use: adm?.use, err: '' };
-  try { const [d, n] = await Promise.all([C.overview(), C.usage().catch(() => null)]); if (adm === mine) { mine.data = d; mine.use = n } } catch (x) { mine.err = C.friendly(x) }
+  try { const [d, n, s] = await Promise.all([C.overview(), C.usage().catch(() => null), C.storage().catch(() => null)]); if (adm === mine) { mine.data = d; mine.use = n; room = s } } catch (x) { mine.err = C.friendly(x) }
   if (adm === mine && route() === 'admin') draw() }
+// How full the free plan is. Only the developer is told. Sizes are in millions of bytes, as Supabase counts them.
+// The 1 GB for files is shared by both apps in the Supabase account, so each watches its own half.
+let room = null;
+const mb = n => { n /= 1e6; return (n && n < 10 ? n.toFixed(1) : Math.round(n).toLocaleString()) + ' MB' };
+const gauges = s => [['The database', 'Text, tables and accounts', +s.database, 500e6, mb], ['Picture storage', 'This app’s half of the 1 GB it shares with Design Challenge Studio', +s.bytes, 500e6, mb], ['The number of pictures', 'The app accepts no more than this', +s.pictures, +s.max_pictures, n => n.toLocaleString()]]
+  .map(([t, d, used, max, f]) => ({ t, d, pct: used / max * 100, of: f(used) + ' of ' + f(max) }));
+const pc = n => n > 0 && n < 1 ? 'under 1%' : Math.floor(n) + '%';
+function roomText() {
+  const l = room && C?.S.role.developer ? gauges(room).filter(g => g.pct >= 75) : [], x = $('room'); x.hidden = !l.length;
+  if (l.length) x.firstElementChild.innerHTML = `${l.map(g => `${g.t}: ${pc(g.pct)} of the limit used.`).join(' ')} ${route() === 'admin' ? 'See Storage below.' : '<a href="#admin">Open Site admin</a>'}` }
+async function loadRoom() { const id = C.S.user?.id; if (!C.S.role.developer) return; try { const s = await C.storage(); if (C.S.user?.id === id) { room = s; roomText() } } catch { } }
+function roomHtml(s, rows) {
+  if (!s) return '<p class="gap">The storage numbers could not be loaded. Press Refresh to try again.</p>';
+  return `<p class="soft">If a limit is reached, people may not be able to save. You will see a warning at the top of the page from 75%.</p>
+  ${gauges(s).map(g => `<div class="gauge"><b>${g.t}</b>: ${g.of} (${pc(g.pct)})${g.pct >= 90 ? ' <span class="gap">Nearly full</span>' : g.pct >= 75 ? ' <span class="gap">Getting full</span>' : ''}<div aria-hidden="true"><i class="${g.pct >= 90 ? 'full' : g.pct >= 75 ? 'high' : ''}" style="width:${Math.min(100, g.pct)}%"></i></div><small>${g.d}</small></div>`).join('')}
+  ${s.largest.length ? `<h3 style="margin:22px 0 8px">Projects using the most picture space</h3><p class="soft">Project names are not shown.</p>${rows(['Whose project', 'Pictures', 'Size'], s.largest.map(x => `<tr><th scope="row">${e(x.who || 'No name')}${x.solo ? ' <small>(working alone)</small>' : ''}${x.deleted ? ' <small>(project deleted by its team)</small>' : ''}</th><td>${+x.files}</td><td style="white-space:nowrap">${mb(+x.bytes)}</td></tr>`))}` : '<p>No pictures have been added yet.</p>'}
+  ${+s.left_files ? `<p style="margin-top:12px">${plural(+s.left_files, 'picture')} (${mb(+s.left_bytes)}) left behind by deleted accounts. SETUP.md explains how to remove them.</p>` : ''}
+  <p style="margin-top:12px">Data sent and people connected at once are shown only on <a href="https://supabase.com/dashboard/org/_/usage" target="_blank" rel="noopener noreferrer">Supabase’s Usage page</a>.</p>` }
 // Counts and dates only. What teams wrote is never sent to this page.
 function usageHtml(x, rows) {
   if (!x) return '<p class="gap">The usage numbers could not be loaded. Press Refresh to try again.</p>';
@@ -352,6 +370,7 @@ function adminView() {
   ${adm.err ? `<p class="gap" role="alert">${e(adm.err)}</p>` : ''}${!d ? (adm.err ? '' : '<p>Loading…</p>') : `
   <h2>Instructor requests</h2>${asks.length ? `<div class="list">${asks.map(a => `<div class="card"><h3>${e(a.name)}</h3><p>${mail(a)}</p><p class="soft">Anyone can type any name. Approve only an address you recognize.</p><div class="row"><button class="go" data-act="iset" data-id="${e(a.id)}" data-v="1">Approve</button><button data-act="iset" data-id="${e(a.id)}">Decline</button></div></div>`).join('')}</div>` : '<p>Nobody is waiting.</p>'}
   <h2 id="usage">Usage</h2>${usageHtml(adm.use, rows)}
+  <h2 id="storage">Storage</h2>${roomHtml(room, rows)}
   <h2>Accounts (${d.accounts.length})</h2>${rows(['Name', 'Email', 'Role', 'Joined', 'Instructor access'], d.accounts.map(a => `<tr><th scope="row">${e(a.name)}${a.title || a.org ? `<br><small>${e([a.title, a.org].filter(Boolean).join(', '))}</small>` : ''}</th><td>${mail(a)}</td><td>${[a.developer && 'Developer', a.instructor && 'Instructor', +a.leads && 'Team leader', +a.teams > +a.leads && 'Member'].filter(Boolean).join(', ') || 'No team yet'}</td><td>${when(a.created)}</td><td>${a.instructor ? `<button class="text" data-act="iset" data-id="${e(a.id)}" data-sure="Remove? Their classes will pause.">Remove</button>` : `<button class="text" data-act="iset" data-id="${e(a.id)}" data-v="1" data-sure="Make them an instructor?">Make instructor</button>`}</td></tr>`))}
   <h2>Classes (${d.classes.length})</h2>${d.classes.length ? rows(['Class', 'Instructor', 'Teams', 'Status'], d.classes.map(k => `<tr><th scope="row">${e(k.name)}</th><td>${e(k.instructor)}</td><td>${k.teams}</td><td>${k.active ? 'Active' : 'Paused'}</td></tr>`)) : '<p>No classes yet.</p>'}
   <h2>Teams (${d.teams.length})</h2>${d.teams.length ? rows(['Team', 'Team leader', 'People', 'Class', 'Projects', 'Last active'], d.teams.map(t => `<tr><th scope="row">${e(t.name)}</th><td>${e(t.leader) || 'Nobody'}</td><td>${t.members}</td><td>${e(t.class) || 'None'}</td><td>${+t.projects || 0}</td><td>${t.last ? when(t.last) : 'No cards yet'}</td></tr>`)) : '<p>No teams yet.</p>'}`}</div></section>` }
@@ -509,7 +528,8 @@ async function connect() {
     gone() { drop(); if (dlg.open) dlg.close(); draw(); toast('That project was deleted, or is no longer shared with you.') },
     recovery() { show(`<form id="newpw"><h2 id="dt">Choose a new password</h2>${inp('pw', 'New password <small>At least 8 characters</small>', 'password', 'minlength="8" autocomplete="new-password"')}${err}<div class="row"><button class="go">Save password</button></div></form>`) },
     async session() {
-      if (!C.S.user) { TP = null; cls = adm = null; tundo = []; clash = []; return draw() }
+      if (!C.S.user) { TP = null; cls = adm = room = null; tundo = []; clash = []; return draw() }
+      loadRoom();
       let last = null; try { last = localStorage.getItem(LAST) } catch { } const hello = greet || last === null; greet = false;
       if (last && C.S.every.some(t => t.projects.some(p => p.id === last && !p.deleted))) await openTeam(last, true).catch(x => toast(C.friendly(x)));
       else { if (last === null) remember(''); draw(); if (hello && !['class', 'admin'].includes(route()) && !dlg.open) projects(true) } } });

@@ -41,7 +41,8 @@ nav .wrap{display:flex;gap:2px;scrollbar-width:none}nav .wrap::-webkit-scrollbar
 nav a{flex:none;padding:12px 11px;text-decoration:none;font-weight:600;border-bottom:4px solid #0000}
 @media(hover:hover){nav a:hover{background:var(--panel)}}
 nav a[aria-current]{border-color:var(--red)}
-#warn{background:#ffe14d;color:var(--note);padding-block:10px}
+#warn,#room{background:#ffe14d;color:var(--note);padding-block:10px}#room a{font-weight:600}
+.gauge{margin:14px 0 18px;max-width:640px}.gauge>div{height:14px;border:1.5px solid var(--soft);border-radius:4px;overflow:hidden;margin:6px 0}.gauge i{display:block;height:100%;background:var(--ok)}.gauge i.high{background:#c77700}.gauge i.full{background:var(--red)}
 
 .hero{background:var(--field);color:var(--fink);padding-block:clamp(26px,4vw,46px)}
 .hero p{margin-top:12px;font-size:18px}.hero small{color:inherit}.hero .row{margin-top:18px}

@@ -36,6 +36,7 @@ Put the files on any web server, or open `index.html` in a browser. There is not
 - `config.js`: which Supabase project to use
 - `supabase/schema.sql`: the database tables and access rules
 - `supabase/002_usage_and_details.sql`: counts for the Usage section on the Site admin page, and optional details in each account
+- `supabase/003_storage.sql`: sizes for the Storage section on the Site admin page
 - `tests/`: automatic tests
 
 ## Accounts and teams
