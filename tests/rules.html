@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Access rule tests</title>
+<style>body{font:16px/1.5 system-ui;margin:24px;max-width:900px}.f{color:#b00020;font-weight:700}</style></head><body>
+<h1>Access rule tests</h1><p id="sum">Running…</p><ol id="out"></ol>
+<script type="module">
+import { makeDb } from './pg.js';
+const res = [];
+const log = (name, ok, extra = '') => { res.push({ name, ok: !!ok, extra }); const li = document.createElement('li'); li.textContent = (ok ? 'Pass: ' : 'FAIL: ') + name + (extra ? ' (' + extra + ')' : ''); if (!ok) li.className = 'f'; document.getElementById('out').append(li); };
+try {
+  const { pg, as, user, untouched } = await makeDb();
+  log('Design Challenge Studio’s tables, rules and functions are unchanged', untouched);
+  const q = async (...a) => (await as(...a)).rows;
+  const denied = async (name, ...a) => { try { const r = await as(...a); const n = r.rows.length || r.affectedRows || 0; log(name, n === 0, n ? 'got ' + n + ' rows' : 'no rows'); } catch (e) { log(name, /permission denied|row-level security|cannot be moved|violates|Only the author|reached its limit/.test(e.message), e.message); } };
+  const works = async (name, ...a) => { try { const r = await as(...a); const n = r.rows.length || r.affectedRows || 0; log(name, n > 0, n + ' rows'); return r.rows; } catch (e) { log(name, false, e.message); return []; } };
+  const TABLES = ['studio_projects', 'studio_entries', 'studio_votes', 'studio_comments'];
+
+  const ann = await user('ann@example.com', 'Ann'), ben = await user('ben@example.com', 'Ben'), eve = await user('eve@example.com', 'Eve'), tess = await user('tess@example.com', 'Tess');
+  const team = (await q(ann, `select create_team('Alpha') id`))[0].id, code = (await q(ann, `select join_code from teams`))[0].join_code;
+  const evil = (await q(eve, `select create_team('Evil') id`))[0].id;
+  await q(ben, `select join_team($1)`, [code]);
+  const pid = (await works('Ann adds a project', ann, `insert into studio_projects (team_id, name) values ($1, 'Can') returning id`, [team]))[0].id;
+  const add = `insert into studio_entries (project_id, kind, id, data) values ($1, 'ideas', $2, $3) returning *`;
+  const card = (await works('Ann adds a card', ann, add, [pid, 'c1', { title: 'Hoop' }]))[0];
+  log('The card records Ann as its author', card.created_by === ann);
+  await works('Single boxes are stored too', ann, `insert into studio_entries (project_id, kind, id, data) values ($1, 'scores', 'k1|c1', '{"v":4}') returning id`, [pid]);
+  await q(ann, `insert into studio_comments (project_id, kind, body) values ($1, 'project', 'Hello')`, [pid]);
+  await q(ann, `insert into studio_votes (project_id, entry_id) values ($1, 'c1')`, [pid]);
+
+  // Outsiders
+  for (const t of TABLES) { await denied(`An outsider sees nothing in ${t}`, eve, `select * from ${t}`); await denied(`A signed-out visitor cannot read ${t}`, null, `select * from ${t}`); await works(`A teammate can read ${t}`, ben, `select * from ${t}`); }
+  await denied('An outsider cannot add a card', eve, add, [pid, 'x', { title: 'x' }]);
+  await denied('An outsider cannot edit a card', eve, `update studio_entries set data = '{}' where project_id = $1`, [pid]);
+  await denied('An outsider cannot overwrite a card by upsert', eve, `insert into studio_entries (project_id, kind, id, data) values ($1, 'ideas', 'c1', '{}') on conflict (project_id, kind, id) do update set data = excluded.data returning id`, [pid]);
+  await denied('An outsider cannot vote', eve, `insert into studio_votes (project_id, entry_id) values ($1, 'c1') returning entry_id`, [pid]);
+  await denied('An outsider cannot comment', eve, `insert into studio_comments (project_id, kind, body) values ($1, 'project', 'x') returning id`, [pid]);
+  await denied('An outsider cannot rename the project', eve, `update studio_projects set name = 'x' where id = $1`, [pid]);
+  await denied('An outsider cannot add a project to the team', eve, `insert into studio_projects (team_id, name) values ($1, 'x') returning id`, [team]);
+  const ep = (await q(eve, `insert into studio_projects (team_id, name) values ($1, 'E') returning id`, [evil]))[0].id;
+  await denied('A project cannot be moved between teams', eve, `update studio_projects set team_id = $1 where id = $2`, [team, ep]);
+
+  // Teammates
+  const e2 = (await works('Ben edits the card at version 1', ben, `update studio_entries set data = '{"title":"Hoop 2"}' where project_id = $1 and id = 'c1' and rev = 1 returning *`, [pid]))[0];
+  log('Version goes up, author stays Ann, editor is Ben', Number(e2.rev) === 2 && e2.created_by === ann && e2.updated_by === ben);
+  await denied('An edit from the old version is refused', ann, `update studio_entries set data = '{}' where project_id = $1 and id = 'c1' and rev = 1 returning *`, [pid]);
+  await denied('Nobody can forge an author', ben, `insert into studio_entries (project_id, kind, id, data, created_by) values ($1, 'ideas', 'z', '{}', $2) returning id`, [pid, ann]);
+  await denied('Nobody can set a version by hand', ben, `update studio_entries set rev = 1 where id = 'c1'`);
+  await denied('Nobody can hard-delete a card', ben, `delete from studio_entries where id = 'c1'`);
+  await denied('Nobody can hard-delete a project', ben, `delete from studio_projects where id = $1`, [pid]);
+  await denied('Nobody can vote as someone else', ben, `insert into studio_votes (project_id, entry_id, user_id) values ($1, 'c1', $2) returning entry_id`, [pid, ann]);
+  await denied('Nobody can change someone else’s vote', ben, `update studio_votes set active = false where user_id = $1`, [ann]);
+  await denied('A card cannot be moved', ben, `update studio_entries set kind = 'models' where id = 'c1'`);
+  await denied('Unknown kinds of card are refused', ben, `insert into studio_entries (project_id, kind, id, data) values ($1, 'hack', 'h', '{}') returning id`, [pid]);
+  await denied('Oversized cards are refused', ben, add, [pid, 'big', { title: 'x'.repeat(41000) }]);
+  await works('The longest text the app allows fits, in any alphabet', ben, `insert into studio_entries (project_id, kind, id, data) values ($1, 'people', 'long', $2) returning id`, [pid, { quote: '木'.repeat(4000), saw: '木'.repeat(4000) }]);
+
+  // The instructor
+  await pg.query(`select private.apply_instructor($1, true)`, [tess]); await pg.query(`select private.apply_instructor($1, true)`, [eve]);
+  await q(tess, `select create_class('ID 330')`); await q(eve, `select create_class('Other')`);
+  for (const t of TABLES) await denied(`Before the team joins the class, the instructor sees nothing in ${t}`, tess, `select * from ${t}`);
+  await q(ann, `select join_class($1, $2)`, [team, (await q(tess, `select join_code from classes`))[0].join_code]);
+  for (const t of TABLES) { await works(`Then the instructor can read ${t}`, tess, `select * from ${t}`); await denied(`Another instructor cannot read ${t}`, eve, `select * from ${t} where ${t === 'studio_projects' ? 'id' : 'project_id'} = $1`, [pid]); }
+  await denied('The instructor cannot add a card', tess, add, [pid, 't', { title: 'x' }]);
+  await denied('The instructor cannot edit a card', tess, `update studio_entries set data = '{}' where project_id = $1`, [pid]);
+  await denied('The instructor cannot vote', tess, `insert into studio_votes (project_id, entry_id) values ($1, 'c1') returning entry_id`, [pid]);
+  await denied('The instructor cannot rename the project', tess, `update studio_projects set name = 'x' where id = $1`, [pid]);
+  await denied('The instructor cannot add a project', tess, `insert into studio_projects (team_id, name) values ($1, 'x') returning id`, [team]);
+  const say = `insert into studio_comments (project_id, kind, target, body) values ($1, 'ideas', 'c1', $2) returning *`;
+  const c1 = (await works('The instructor comments', tess, say, [pid, 'Why?']))[0], c2 = (await works('A student replies', ben, say, [pid, 'Because.']))[0];
+  log('Only the instructor’s is marked as from the instructor', c1.from_instructor === true && c2.from_instructor === false);
+  await denied('A student cannot pose as the instructor', ben, `insert into studio_comments (project_id, kind, body, from_instructor) values ($1, 'project', 'A+', true) returning id`, [pid]);
+  await denied('Nobody can reword a comment', ben, `update studio_comments set body = 'x' where id = $1`, [c1.id]);
+  await denied('A student cannot delete the instructor’s comment', ben, `update studio_comments set deleted = true where id = $1`, [c1.id]);
+  await works('A student can mark it as done', ben, `update studio_comments set done = true where id = $1 returning id`, [c1.id]);
+  await works('An author can delete their own', ben, `update studio_comments set deleted = true where id = $1 returning id`, [c2.id]);
+  await denied('Blank comments are refused', ben, say, [pid, '  ']);
+
+  // Pictures
+  const id = '11111111-2222-4333-8444-555555555555', path = `${pid}/${id}.jpg`, other = n => `${pid}/${id.replace('1', n)}.jpg`, put = `insert into storage.objects (bucket_id, name) values ('studio', $1)`, see = `select name from storage.objects where name = $1`, rm = `delete from storage.objects where name = $1`;
+  log('The picture store is private, for JPEGs up to 300 KB', (await pg.query(`select not public and file_size_limit = 307200 and allowed_mime_types = array['image/jpeg'] ok from storage.buckets where id = 'studio'`)).rows[0].ok);
+  await works('A member adds a picture', ann, put, [path]); await works('A teammate sees it', ben, see, [path]); await works('The instructor sees it', tess, see, [path]);
+  for (const [n, who, x] of [['An outsider', eve, 2], ['A signed-out visitor', null, 3]]) { await denied(n + ' cannot see it', who, see, [path]); await denied(n + ' cannot add one', who, put, [other(x)]); await denied(n + ' cannot remove it', who, rm, [path]); }
+  await denied('The instructor cannot add one', tess, put, [other(4)]); await denied('The instructor cannot remove one', tess, rm, [path]);
+  await denied('A picture cannot be put in the other app’s store', ann, `insert into storage.objects (bucket_id, name) values ('sketches', $1)`, [path]);
+  await denied('A picture cannot be moved', ann, `update storage.objects set name = 'x' where name = $1`, [path]);
+  for (const bad of ['loose.jpg', 'x/' + id + '.jpg', pid + '/a.html', pid + '/../' + id + '.jpg', path + '/x']) await denied('An unexpected path is refused: ' + bad.replace(pid, 'project'), ann, put, [bad]);
+  await pg.query(`insert into storage.objects (bucket_id, name) select 'studio', $1 || '/' || gen_random_uuid() || '.jpg' from generate_series(1, 99)`, [pid]);
+  await denied('A project holds at most 100', ann, put, [other(5)]);
+  await works('A member removes one', ann, rm, [path]); await works('Then there is room again', ann, put, [path]);
+
+  // The other app still works beside it
+  const dt = (await works('Ann can still add a Design Challenge Studio project', ann, `insert into projects (team_id, name) values ($1, 'Jar') returning id`, [team]))[0].id;
+  await works('And a card in it', ann, `insert into entries (project_id, kind, id, data) values ($1, 'ideas', 'd1', '{"text":"Wedge"}') returning id`, [dt]);
+  await works('And a picture', ann, `insert into storage.objects (bucket_id, name) values ('sketches', $1)`, [`${dt}/${id}.jpg`]);
+  log('Its project list does not show this app’s projects', (await q(ann, `select name from projects`)).map(r => r.name).join() === 'Jar');
+
+  // Leaving
+  await q(ann, `select leave_class($1)`, [team]);
+  for (const t of TABLES) await denied(`After leaving the class, the instructor sees nothing in ${t}`, tess, `select * from ${t}`);
+  await q(ann, `select remove_member($1, $2)`, [team, ann]);
+  await denied('Someone who left the team can no longer read it', ann, `select * from studio_entries`);
+  await denied('Or add to it', ann, add, [pid, 'late', { title: 'x' }]);
+  await pg.query(`delete from auth.users where id = $1`, [ann]);
+  const left = (await q(ben, `select * from studio_entries where id = 'c1'`))[0];
+  log('Deleting an account keeps the team’s cards and drops the name', left && left.created_by === null && left.data.title === 'Hoop 2');
+  const sue = await user('sue@example.com', 'Sue'), own = (await q(sue, `select my_space() id`))[0].id, sp = (await works('A person working alone has online projects', sue, `insert into studio_projects (team_id, name) values ($1, 'Solo') returning id`, [own]))[0].id;
+  await denied('Others cannot see them', ben, `select * from studio_projects where id = $1`, [sp]);
+  await pg.query(`delete from auth.users where id = $1`, [sue]); log('Deleting that account deletes them', !(await pg.query(`select 1 from studio_projects where id = $1`, [sp])).rows.length);
+  log('Live updates are on for all four tables', (await pg.query(`select tablename from pg_publication_tables where pubname = 'supabase_realtime' and tablename like 'studio%'`)).rows.length === 4);
+} catch (e) { log('Test run crashed', false, e.message); }
+const bad = res.filter(r => !r.ok);
+document.getElementById('sum').textContent = `Finished: ${res.length - bad.length} of ${res.length} passed`;
+window.RESULT = { total: res.length, failed: bad };
+</script></body></html>

@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Team tests</title>
+<style>body{font:15px/1.45 system-ui;margin:16px}.f{color:#b00020;font-weight:700}div{display:flex;gap:12px}iframe{flex:1;height:760px;border:1px solid #888}</style></head><body>
+<h1>Team tests</h1><p id="sum">Running…</p><div id="frames"></div><ol id="out"></ol>
+<script type="module">
+import { makeDb } from './pg.js';
+import { makeServer } from './fake-supabase.js';
+const res = [], wait = ms => new Promise(r => setTimeout(r, ms));
+const log = (name, ok, extra = '') => { res.push({ name, ok: !!ok, extra: ok ? '' : String(extra).slice(0, 700) }); const li = document.createElement('li'); li.textContent = (ok ? 'Pass: ' : 'FAIL: ') + name + (ok ? '' : ' (' + extra + ')'); if (!ok) li.className = 'f'; document.getElementById('out').append(li); };
+const until = async (f, ms = 4000) => { for (const t = Date.now(); Date.now() - t < ms;) { try { const v = f(); if (v) return v; } catch {} await wait(20); } return false; };
+const check = async (name, f, extra) => { const v = await until(f); let x = 'timed out'; if (!v && extra) try { x = extra(); } catch {} log(name, v, x); return v; };
+try {
+  const base = await makeDb(), server = await makeServer(base), get = async f => (await fetch('../' + f, { cache: 'no-store' })).text();
+  const html = (await get('index.html')).replace('href="style.css"', 'href="../style.css"'), cloud = await get('cloud.js'), content = await get('content.js'), app = await get('app.js');
+  async function launch(store = {}) {
+    const c = server.createClient(), f = document.createElement('iframe'); document.getElementById('frames').append(f);
+    const w = f.contentWindow, errors = [];
+    const tag = t => `<script>${t}<\/script>`, swap = (h, n, t) => h.replace(`<script src="${n}"></` + 'script>', () => t);
+    // Each copy gets its own storage and client, as if on its own computer.
+    const boot = tag(`{const h=window.HOOK;Object.defineProperty(window,'localStorage',{value:{getItem:k=>h.store[k]??null,setItem:(k,v)=>{h.store[k]=String(v)},removeItem:k=>{delete h.store[k]}}});Object.defineProperty(window,'indexedDB',{value:{open:n=>parent.indexedDB.open(n+h.n)}});addEventListener('error',e=>h.errors.push(e.message));addEventListener('unhandledrejection',e=>h.errors.push(String(e.reason?.stack||e.reason)));window.ID_CONFIG={url:'x',key:'sb_publishable_test'};window.supabase={createClient:()=>h.client.sb}}`);
+    w.document.open(); w.HOOK = { client: c, store, errors, n: '-test-' + Date.now() + Math.random() };
+    w.document.write(swap(swap(swap(swap(html, 'config.js', boot), 'cloud.js', tag(cloud)), 'content.js', tag(content)), 'app.js', tag(app))); w.document.close();
+    const q = s => w.document.querySelector(s), qa = s => [...w.document.querySelectorAll(s)];
+    const u = { c, w, q, qa, f, errors, store,
+      click: async s => { const b = await until(() => { const x = typeof s === 'string' ? q(s) : s(); return x && !x.disabled && x; }); if (!b) throw new Error('No button ' + s); b.click(); await wait(30); },
+      fill: (s, v) => { const x = q(s); if (!x) throw new Error('No field ' + s); x.value = v; },
+      set: async (s, v) => { const x = q(s); if (!x) throw new Error('No field ' + s); if (x.type === 'checkbox') x.checked = v; else x.value = v; x.dispatchEvent(new w.Event('change', { bubbles: true })); await wait(30); },
+      submit: async s => { q(s).requestSubmit(); await wait(30); },
+      text: () => q('main').innerText, dlg: () => q('#dlg').open ? q('#dlg').innerText : '', go: async h => { w.location.hash = h; await wait(80); },
+      tool: async (h, k) => { w.location.hash = h; await wait(80); await u.click('#tab-' + k); },
+      btn: t => qa('#dlg button').find(b => b.textContent.trim() === t), card: t => qa('.card,.note').find(x => x.innerText.includes(t)), shut: async () => { if (q('#dlg').open) { q('#dlg').close(); await wait(40); } },
+      saved: () => until(() => q('#sync').textContent === 'Saved') };
+    return u;
+  }
+  const signUp = async (u, name) => { await until(() => !u.q('#acct').hidden); await u.click('#acct'); await u.click(() => u.btn('Create an account')); u.fill('#a-name', name); u.fill('#a-email', name.toLowerCase() + '@example.com'); u.fill('#a-pw', 'test-only-pass'); await u.submit('#signup'); await until(() => u.q('#tcreate')); };
+  const n1 = async (sql, p) => (await base.pg.query(sql, p)).rows[0]?.c;
+  const A = await launch(), B = await launch(); window.A = A; window.B = B;
+
+  await check('Without signing in, the worked example opens', () => A.text().includes('A watering can worth leaving out') && A.q('#acct').textContent === 'Sign in' && !A.q('#mel').hidden);
+  await A.click('#ch-light'); await check('A starter brief still works without an account', () => A.text().includes('A light for power cuts') && !A.text().includes('Saved in your account'));
+  await A.click('#psample');
+  await signUp(A, 'Ann'); await signUp(B, 'Ben');
+  await check('After sign-up the project menu opens', () => A.dlg().includes('Create a team') && A.q('#acct').textContent === 'Ann', () => A.dlg());
+
+  // Working alone, online
+  await A.shut(); await A.click('#ch-peel'); await check('Signed in without a team, a starter is saved in the account', () => A.text().includes('A peeler for sore hands') && A.text().includes('Saved in your account'), () => A.text() + A.dlg());
+  await A.go('brief'); log('Its brief came along', A.q('#br-problem').value.startsWith('Peeling vegetables') && A.q('#br-out').value === 'Powered peelers.');
+  log('It is not kept in this browser', !A.store['industrial-design-studio-v1'].includes('A peeler'));
+  for (const h of ['research', 'define', 'ideate', 'develop', 'detail', 'present', 'toolbox', 'case-study', 'overview']) await A.go(h); log('Empty online pages open without errors', !A.errors.length, A.errors.join());
+  await A.click('#ch-seat'); await until(() => A.text().includes('A stool that stacks') && A.text().includes('Saved in your account')); await A.click('#ch-peel'); await check('Starting one again opens the same copy', () => A.q('h1').textContent === 'A peeler for sore hands');
+  log('There is one copy', await n1(`select count(*)::int c from studio_projects where name = 'A peeler for sore hands'`) === 1);
+  await A.click('#pnew'); await A.click('#wh-me'); await until(() => A.q('#form')); log('An online project asks only for a name', !!A.q('#f-name') && !A.q('#f-team'), A.dlg()); A.fill('#f-name', 'Solo <b>stool</b>'); await A.submit('#form'); await check('A blank online project opens', () => A.text().includes('Solo <b>stool</b>') && A.text().includes('Only you can see it'), () => A.dlg());
+
+  // A team
+  await A.click('#projects'); A.fill('#a-tname', 'Alpha'); await A.submit('#tcreate');
+  const code = await check('Ann creates a team and sees a join code', () => /[0-9A-F]{5}-[0-9A-F]{5}/.exec(A.dlg())?.[0]);
+  if (!B.q('#tjoin')) await B.click('#projects');
+  B.fill('#a-code', '12345-12345'); await B.submit('#tjoin'); await check('A wrong join code is explained', () => B.dlg().includes('No team has that code'), () => B.dlg());
+  B.fill('#a-code', code); await B.submit('#tjoin'); await check('Ben joins with the code', () => B.dlg().includes('Alpha') && B.dlg().includes('Ann'));
+
+  // Pictures: one is added on Ann's own copy first, then the project is copied to the team with it
+  const photo = (w = 2400, h = 1600, color = '#c33') => new Promise(r => { const cv = document.createElement('canvas'); cv.width = w; cv.height = h; const x = cv.getContext('2d'); x.fillStyle = color; x.fillRect(0, 0, w, h); for (let i = 0; i < 4000; i++) { x.fillStyle = `hsl(${i * 37 % 360} 60% 60%)`; x.fillRect(Math.random() * w, Math.random() * h, w / 90, h / 90); } cv.toBlob(r, 'image/png'); });
+  const choose = async (u, blob, name = 'photo.png') => { const dt = new u.w.DataTransfer(); dt.items.add(new u.w.File([blob], name, { type: blob.type })); const i = u.q('[type=file][data-pic]'); i.files = dt.files; i.dispatchEvent(new u.w.Event('change', { bubbles: true })); };
+  const shown = i => i && i.complete && i.naturalWidth > 0, stored = async () => (await base.pg.query(`select name from storage.objects where bucket_id = 'studio' order by created_at`)).rows;
+  const big = await photo();
+  await A.click(() => A.btn('Back to projects')); await A.click(() => A.qa('[data-act=popen]').find(b => b.parentElement.textContent.includes('watering can'))); await A.tool('develop', 'matrix'); const sums = () => A.qa('.grid tfoot tr:first-child td').map(x => x.textContent).join(), here = sums(); await A.click('#tab-models');
+  await A.click(() => A.card('Water-tight print').querySelector('[data-act=edit]')); await choose(A, big); await until(() => shown(A.q('#prev img'))); await A.submit('#form'); await check('A picture is added to the copy in the browser', () => shown(A.card('Water-tight print').querySelector('img')));
+  await A.click('#projects'); await A.click(() => A.qa('[data-act=copyto]').find(b => b.parentElement.textContent.includes('watering can'))); await A.click('#wh-0');
+  await check('Ann copies it to the team', () => !A.q('#dlg').open && A.text().includes('Shared with Alpha'), () => A.dlg());
+  const pid = await n1(`select id c from studio_projects where name like 'A watering can%'`);
+  log('Every card and box arrived', await n1(`select count(*)::int c from studio_entries where project_id = $1`, [pid]) > 110, await n1(`select count(*)::int c from studio_entries where project_id = $1`, [pid]));
+  { const [f] = await stored(), b = (await A.c.sb.storage.from('studio').download(f.name)).data; log('Its picture was uploaded, and made small', (await stored()).length === 1 && b.size <= 204800 && f.name.startsWith(pid), big.size + ' to ' + b.size); }
+  await A.go('develop'); await check('The scores came along', () => A.q('#tab-matrix') && true); await A.click('#tab-matrix'); log('And add up the same', /\d/.test(here) && sums() === here, here + ' / ' + sums());
+  await B.shut(); await B.click('#projects'); await B.click('[data-act=topen]'); await check('Ben opens it without a reload', () => B.text().includes('Shared with Alpha'));
+  await B.tool('develop', 'models'); await check('Ben sees the picture', () => shown(B.card('Water-tight print').querySelector('img')), () => B.card('Water-tight print')?.innerHTML.slice(0, 300));
+
+  // Live updates
+  await A.tool('ideate', 'ideas'); await B.tool('ideate', 'ideas');
+  await A.click('#add-ideas'); A.fill('#f-title', 'Magnet <b>lid</b>'); await choose(A, await photo(500, 400, '#36c')); await until(() => shown(A.q('#prev img'))); log('The form says who can see a picture', A.dlg().includes('The whole team can see it')); await A.submit('#form');
+  await check('Ben sees Ann’s new sketch and its picture', () => B.card('Magnet <b>lid</b>').innerText.includes('Ann') && shown(B.card('Magnet').querySelector('img')), () => B.card('Magnet')?.innerHTML); log('Markup is shown as text', !B.q('.card h3 b'));
+  await B.click('#add-ideas'); await choose(B, new Blob(['nope'], { type: 'image/png' })); await check('A file that is not a picture is explained', () => B.dlg().includes('could not be read as a picture'), () => B.dlg()); await B.shut();
+  const vb = u => u.card('Magnet').querySelector('[data-act=vote]'); await A.click(() => vb(A)); await B.click(() => vb(B));
+  await check('Two votes at the same moment both count', () => vb(A).textContent === '2 votes' && vb(B).textContent === '2 votes', () => vb(A).textContent + ' / ' + vb(B).textContent);
+  await A.tool('ideate', 'morph'); await B.tool('ideate', 'morph'); await A.click('#op-0-2'); await check('Idea mixes sync', () => B.q('#op-0-2').getAttribute('aria-pressed') === 'true');
+  await A.tool('detail', 'dfm'); await B.tool('detail', 'dfm'); await A.set('#tk-bm-2', true); await check('Checklist ticks sync', () => B.q('#tk-bm-2').checked); await A.set('#tk-bm-2', false); await check('And can be cleared', () => !B.q('#tk-bm-2').checked);
+  await A.tool('develop', 'matrix'); await B.tool('develop', 'matrix'); await A.set('#sc-0-0', '5'); await check('Scores sync', () => B.q('#sc-0-0').value === '5'); await B.click(() => B.qa('[data-act=choose]')[0]); A.q('#sc-0-0').blur(); await check('The chosen concept syncs', () => A.qa('[data-act=choose]')[0].textContent === 'Chosen');
+  await A.tool('research', 'market'); await B.tool('research', 'market'); await A.set('#ax-l', 'Out of sight'); await check('Map labels sync', () => B.q('.map .l').textContent === 'Out of sight');
+
+  // Writing in the brief
+  await A.go('brief'); await B.go('brief'); await A.click('#tab-brief'); await B.click('#tab-brief');
+  await A.set('#br-out', 'Hoses'); await check('Brief answers sync', () => B.q('#br-out').value === 'Hoses');
+  { const box = B.q('#br-limits'); box.focus(); box.value = 'Half a sentence'; await A.c.sb.from('studio_entries').update({ data: { v: 'Changed by Ann' } }).match({ project_id: pid, kind: 'brief', id: 'limits' }); await until(() => A.q('#br-limits').value === 'Changed by Ann'); await wait(150);
+    log('A teammate’s change does not wipe what Ben is typing', B.q('#br-limits') === box && box.value === 'Half a sentence');
+    box.dispatchEvent(new B.w.Event('change', { bubbles: true })); await check('Then he is shown both versions', () => B.dlg().includes('Changed by Ann') && B.q('#a-mine').value === 'Half a sentence', () => B.dlg());
+    await B.click('#mine .go'); await check('His choice is saved for both', () => A.q('#br-limits').value === 'Half a sentence'); await wait(300); B.q('#br-limits').focus(); B.q('#br-limits').setSelectionRange(4, 4); }
+  await A.set('#br-out', ''); await check('An answer can be emptied', () => B.q('#br-out').value === '', () => JSON.stringify([A, B].map(u => [u.q('#br-out').value, u.q('#br-out').defaultValue, u.w.document.activeElement.id, u.dlg().slice(0, 200), u.q('#toast').textContent, u.q('#sync').textContent]))); log('A cursor resting in another box keeps its place', B.w.document.activeElement.id === 'br-limits' && B.q('#br-limits').selectionStart === 4, B.w.document.activeElement.id + B.q('#br-limits').selectionStart); await A.set('#br-out', 'Hoses again'); await check('And written again', () => B.q('#br-out').value === 'Hoses again');
+  { await A.saved(); await B.saved(); A.c.deaf = true; A.c.delay = 250; await wait(50); await B.set('#br-success', 'Race Ben'); await A.set('#br-success', 'Race Ann'); A.c.delay = 0;
+    await check('In a race, neither text is lost', () => A.dlg().includes('Race Ben') && A.q('#a-mine').value === 'Race Ann', () => A.dlg() + A.q('#sync').textContent); await A.click(() => A.btn('Keep theirs')); A.c.deaf = false; await check('Keeping theirs leaves both the same', () => A.q('#br-success').value === 'Race Ben' && B.q('#br-success').value === 'Race Ben'); }
+
+  // Undo touches only your own change
+  await A.tool('ideate', 'ideas'); await B.tool('ideate', 'ideas');
+  await A.click('#add-ideas'); A.fill('#f-title', 'Ann temporary'); await A.submit('#form'); await until(() => B.card('Ann temporary')); await B.click('#add-ideas'); B.fill('#f-title', 'Ben idea'); await B.submit('#form'); await until(() => A.card('Ben idea'));
+  await A.click('#undo'); await check('Undo removes Ann’s sketch and keeps Ben’s', () => !B.card('Ann temporary') && B.card('Ben idea') && A.card('Ben idea'));
+  const ed = (u, t) => u.click(() => u.card(t).querySelector('[data-act=edit]'));
+  await ed(A, 'Ben idea'); await ed(B, 'Ben idea'); B.fill('#f-title', 'Ben idea, v2'); await B.submit('#form'); await until(() => A.card('Ben idea, v2')); A.fill('#f-title', 'Ann version'); await A.submit('#form');
+  await check('Ann is warned before replacing Ben’s edit', () => A.dlg().includes('A teammate changed this card')); await A.submit('#form'); await check('Saving again replaces it', () => B.card('Ann version'));
+  await ed(A, 'Ann version'); await A.click('[data-act=del]'); await check('Deleting reaches Ben', () => !B.card('Ann version'));
+
+  // Losing the connection
+  A.c.down = true; await A.click('#add-ideas'); A.fill('#f-title', 'Offline idea'); await A.submit('#form'); await check('Offline, the app says so', () => A.q('#sync').textContent.includes('Not saved yet') && A.card('Offline idea'));
+  await A.click('#acct'); await A.click('#so'); await check('It will not sign out with unsaved work', () => A.dlg().includes('still being saved')); await A.shut(); A.c.down = false; await until(() => B.card('Offline idea'), 9000); log('Back online, it saves by itself', !!B.card('Offline idea'));
+
+  // Downloads from an online project
+  { const files = [], make = A.w.URL.createObjectURL; A.w.HTMLAnchorElement.prototype.click = function () { }; A.w.URL.createObjectURL = b => { if (/wordprocessing|json/.test(b.type)) { files.push(b); return '#'; } return make.call(A.w.URL, b); };
+    await A.go('case-study'); await check('The case study shows online pictures', () => A.qa('#rep img').length >= 2 && A.qa('#rep img').every(shown), () => A.qa('#rep img,.wait').length); await A.click('#wordall'); await until(() => files.length, 8000);
+    const x = new TextDecoder().decode(await files[0].arrayBuffer()), d = x.slice(x.indexOf('<w:document'), x.indexOf('</w:document>') + 13); log('The Word document includes them', !d.includes('Picture not available') && (d.match(/<w:drawing>/g) || []).length >= 17 && !new DOMParser().parseFromString(d, 'text/xml').querySelector('parsererror'), (d.match(/<w:drawing>/g) || []).length); window.wordDoc = files[0];
+    await A.click('#projects'); await A.click('[data-act=psave]'); await until(() => files.length > 1, 8000); const o = JSON.parse(await files[1].text()); log('A backup includes them, but no account details or comments', Object.keys(o.pics).length === 2 && !JSON.stringify(o).includes(A.c.uid) && !o.project.comments, Object.keys(o.pics)); A.fill('#paste', JSON.stringify(o)); await A.click('[data-act=pimport]');
+    await check('It opens again as a project in this browser', () => A.q('h1').textContent.includes('watering can') && !A.text().includes('Shared with')); await A.tool('ideate', 'ideas'); await check('With its pictures', () => shown(A.card('Magnet').querySelector('img')));
+    await A.click('#projects'); await A.click(() => A.qa('[data-act=topen]').find(b => b.parentElement.textContent.includes('watering can'))); await until(() => A.text().includes('Shared with Alpha')); A.w.URL.createObjectURL = make; }
+
+  // Unused picture files
+  { const stray = pid + '/99999999-9999-4999-8999-999999999999.jpg', reopen = async () => { await A.click('#projects'); await A.click(() => A.qa('[data-act=popen]')[0]); await A.click('#projects'); await A.click(() => A.qa('[data-act=topen]').find(b => b.parentElement.textContent.includes('watering can'))); await until(() => A.text().includes('Shared with Alpha')); await wait(250); };
+    await base.pg.query(`insert into storage.objects (bucket_id, name) values ('studio', $1)`, [stray]); await base.pg.query(`update storage.objects set created_at = now() - interval '3 days'`); const used = (await stored()).length;
+    await reopen(); log('Unused files stay while cards have changed recently', (await stored()).length === used);
+    await base.pg.exec(`alter table studio_entries disable trigger user; update studio_entries set updated_at = now() - interval '3 days'; alter table studio_entries enable trigger user`); await reopen(); log('After a quiet day only the unused one is cleared', (await stored()).length === used - 1 && !(await stored()).some(f => f.name === stray), (await stored()).length + ' of ' + used); }
+
+  // Starters with a team
+  await A.click('#ch-kit'); await A.click('#wh-0'); await check('Ann starts a brief with the team', () => !A.q('#dlg').open && A.q('h1').textContent === 'A repair kit people use' && A.text().includes('Shared with Alpha'), () => A.dlg());
+  await B.go('overview'); await B.click('#ch-kit'); await B.click('#wh-0'); await check('Ben gets the same copy', () => !B.q('#dlg').open && B.q('h1').textContent === 'A repair kit people use'); log('Only one exists', await n1(`select count(*)::int c from studio_projects where name like 'A repair kit%'`) === 1);
+  for (const u of [A, B]) { await u.click('#projects'); await u.click(() => u.qa('[data-act=topen]').find(b => b.parentElement.textContent.includes('watering can'))); await until(() => u.q('h1').textContent.includes('watering can') && u.text().includes('Shared with Alpha')); }
+
+  // Reload
+  { const L = await launch(A.store); L.c.uid = A.c.uid; L.c.listeners.forEach(f => f('SIGNED_IN', { user: { id: A.c.uid, email: 'ann@example.com' } })); await check('After a reload the same team project opens', () => L.text().includes('Shared with Alpha')); log('Without the menu in the way', !L.q('#dlg').open); log('And without errors', !L.errors.length, L.errors.join()); L.f.remove(); L.c.channels = []; }
+
+  // Instructor
+  const T = window.T = await launch(); await signUp(T, 'Tess'); await T.click('#iask'); await check('Tess asks for instructor access', () => T.q('#dlg').textContent.includes('waiting for approval'), () => T.dlg());
+  const V = window.V = await launch(); await signUp(V, 'Dee'); await V.shut(); await V.go('admin'); log('The admin page is closed to others', !V.text().includes('Site admin')); await V.go('overview'); await base.pg.query(`select private.make_developer('dee@example.com')`);
+  await V.click('#projects'); await check('The developer sees a request', () => V.q('#ag').textContent.includes('1 request waiting'), () => V.dlg()); await V.click('#ag'); await check('And the shared lists', () => V.text().includes('tess@example.com') && V.text().includes('Alpha'), () => V.text()); await V.click('main [data-act=iset][data-v="1"]:not([data-sure])'); await check('Approving clears it', () => V.text().includes('Nobody is waiting'));
+  await T.shut(); await T.click('#projects'); await until(() => T.q('#kcreate')); T.fill('#a-kname', 'ID 330'); await T.submit('#kcreate'); const kcode = await check('Tess creates a class', () => T.text().includes('No teams yet') && /[0-9A-F]{5}-[0-9A-F]{5}/.exec(T.text())?.[0], () => T.text());
+  log('No comment buttons before the team joins a class', !A.q('[data-act=talk]')); await A.click('#projects'); await A.click('[data-act=tset]'); A.fill('#a-kcode', kcode); await A.submit('#kjoin'); await check('Ann’s team joins, and is told what the instructor sees', () => A.dlg().includes('Tess can read everything') && A.dlg().includes('Design Challenge Studio'), () => A.dlg()); await A.shut();
+  await T.click('#kload'); await check('The class page shows progress and who added cards', () => T.text().includes('3 of 3') && /Ann \d+, Ben \d+/.test(T.text()), () => T.text());
+  await T.click(() => T.qa('main [data-act=topen]').find(b => b.textContent.includes('watering can'))); await check('Tess opens the project, read only', () => T.text().includes('but not change it'), () => T.text());
+  const leaks = []; for (const h of ['brief', 'research', 'define', 'ideate', 'develop', 'detail', 'present']) { await T.go(h); for (const s of T.qa('.tabs [data-act=tool]').map(b => b.id)) { await T.click('#' + s); if (T.q('main :is([data-act=add],[data-act=edit],[data-act=sched],[data-act=tosketch])') || T.qa('main :is([data-act=vote],[data-act=choose],[data-act=mix],[data-set],[data-cell],[data-tick])').some(x => !x.disabled)) leaks.push(s); } }
+  log('No screen offers the instructor a way to edit', !leaks.length, leaks.join()); await T.tool('research', 'market'); log('The product map keeps its labels', T.qa('.map button').length === 5);
+  await T.tool('ideate', 'ideas'); await A.tool('ideate', 'ideas'); await check('Tess sees the pictures', () => shown(T.card('Magnet').querySelector('img')));
+  await T.click(() => T.card('Magnet').querySelector('[data-act=talk]')); T.fill('#a-body', 'Why <i>steel</i>?'); await T.submit('#say'); await check('Her comment appears', () => T.dlg().includes('Why <i>steel</i>?') && T.q('#a-body').value === '', () => T.dlg());
+  await check('Ann sees it on the card and in the menu', () => A.card('Magnet').innerText.includes('1 comment') && A.q('#nav-comments').textContent === 'Comments (1)', () => A.q('#nav').innerText);
+  await A.go('comments'); await check('The Comments page marks the instructor', () => A.text().includes('Sketch wall: Magnet <b>lid</b>') && A.text().includes('Tess (instructor)'), () => A.text()); T.fill('#a-body', 'Half typed'); await A.click('main .list [data-act=talk]'); A.fill('#a-body', 'It holds best.'); await A.submit('#say');
+  await check('Ann’s reply reaches Tess without wiping what she is typing', () => T.dlg().includes('It holds best.') && T.q('#a-body').value === 'Half typed', () => T.dlg()); await A.click('#dlg [data-act=cdone]'); await check('Marking it done clears the count', () => A.q('#nav-comments').textContent === 'Comments' && T.q('#nav-comments').textContent === 'Comments'); await A.shut(); await T.shut();
+  await T.tool('define', 'look'); await T.click(() => T.card('basket handle').querySelector('[data-act=talk]')); T.fill('#a-body', 'Board note'); await T.submit('#say'); await T.shut(); await T.click('main .tabs [data-act=talk]'); T.fill('#a-body', 'Phase note'); await T.submit('#say'); await T.shut(); await T.go('overview'); await T.click('main [data-act=talk]'); T.fill('#a-body', 'Project note'); await T.submit('#say'); await T.shut();
+  await check('Board, phase and project comments arrive', () => A.text().includes('Mood board: One continuous line') && A.text().includes('Define phase') && A.text().includes('The whole project'), () => A.text());
+  await T.click('main a.next'); await check('The class page counts open comments', () => T.qa('.class tbody td').some(d => d.textContent === '3'), () => T.text());
+  await A.click('#projects'); await A.click('[data-act=tset]'); const lv = () => A.q('[data-act=kleave]'); await A.click(lv); await A.click(lv); await check('The team leaves the class', () => A.q('#kjoin')); await A.shut(); await T.click('#kload'); await check('Tess no longer sees it', () => T.text().includes('No teams yet'));
+
+  // Removing a member, deleting, signing out
+  await B.tool('ideate', 'ideas'); await A.click('#projects'); await A.click('[data-act=tset]'); const kick = () => A.qa('[data-act=tkick]').find(b => /Remove/.test(b.textContent)); await A.click(kick); await A.click(kick); await check('Ben is removed', () => !A.dlg().includes('Ben'));
+  await B.click('#add-ideas'); B.fill('#f-title', 'Too late'); await B.submit('#form'); await check('Ben is put back on his own work and told why', () => !B.text().includes('Too late') && !B.q('#mel').hidden && B.q('#toast').textContent.length > 5, () => B.q('#toast').textContent); log('Nothing he did afterward was stored', await n1(`select count(*)::int c from studio_entries where data->>'title' = 'Too late'`) === 0);
+  await A.click(() => A.btn('Back to projects')); const del = () => A.qa('[data-act=tdel]').find(b => b.parentElement.textContent.includes('watering can')); await A.click(del); await A.click(del); await check('Ann deletes the project', () => !del() && !A.text().includes('Shared with'), () => A.dlg()); await A.click('[data-act=tset]'); await A.click('[data-act=trest]'); await A.click(() => A.btn('Back to projects')); await check('And restores it', () => A.qa('[data-act=topen]').some(b => b.parentElement.textContent.includes('watering can')), () => A.dlg());
+  await A.click(() => A.qa('[data-act=topen]').find(b => b.parentElement.textContent.includes('watering can'))); await until(() => A.text().includes('Shared with Alpha')); await A.click('#acct'); await A.click('#so'); await check('Signing out returns to this browser’s projects', () => A.q('#acct').textContent === 'Sign in' && !A.text().includes('Shared with')); log('No online work is left in the browser', !JSON.stringify(A.store).includes('Solo <b>'));
+  await A.click('#acct'); A.fill('#a-email', 'ann@example.com'); A.fill('#a-pw', 'wrong'); await A.submit('#signin'); await check('A wrong password gives a clear message', () => A.dlg().includes('don’t match')); await A.shut();
+  log('No script errors', ![A, B, T, V].some(u => u.errors.length), [A, B, T, V].flatMap(u => u.errors).join(' | '));
+} catch (e) { log('Test run crashed', false, e.stack); }
+const bad = res.filter(r => !r.ok);
+document.getElementById('sum').textContent = `Finished: ${res.length - bad.length} of ${res.length} passed`;
+window.RESULT = { total: res.length, failed: bad };
+</script></body></html>
