@@ -17,12 +17,13 @@ export async function makeDb() {
     create publication supabase_realtime;
     create schema storage; grant usage on schema storage to anon, authenticated;
     create table storage.buckets (id text primary key, name text unique, public boolean default false, file_size_limit bigint, allowed_mime_types text[]);
-    create table storage.objects (id uuid primary key default gen_random_uuid(), bucket_id text references storage.buckets (id), name text, owner uuid default auth.uid(), created_at timestamptz default now(), unique (bucket_id, name));
+    create table storage.objects (id uuid primary key default gen_random_uuid(), bucket_id text references storage.buckets (id), name text, owner uuid default auth.uid(), metadata jsonb, created_at timestamptz default now(), unique (bucket_id, name));
     alter table storage.objects enable row level security; alter table storage.buckets enable row level security;
     grant all on storage.objects, storage.buckets to anon, authenticated;`);
   const run = async url => { const r = await fetch(url, { cache: 'no-store' }); if (!r.ok) throw new Error('Could not load ' + url); await pg.exec(await r.text()); };
   await run('../supabase/schema.sql');
   await run('../supabase/002_usage_and_details.sql');
+  await run('../supabase/003_storage.sql');
   // Run one statement as a signed-in user (or as anon when uid is null).
   const as = (uid, sql, params = []) => pg.transaction(async tx => {
     await tx.query(`select set_config('request.uid', $1, true)`, [uid || '']);

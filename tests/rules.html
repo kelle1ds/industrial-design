@@ -28,7 +28,7 @@ try {
   // Accounts and teams
   const fails = async (name, re, ...a) => { try { await as(...a); log(name, false, 'it was allowed'); } catch (e) { log(name, re.test(e.message), e.message); } };
   for (const t of ['profiles', 'teams', 'team_members', 'classes', 'site_roles']) await denied(`A signed-out visitor cannot read ${t}`, null, `select * from ${t}`);
-  for (const f of ['create_team(\'x\')', 'my_space()', 'join_team(\'x\')', 'ask_instructor()', 'site_overview()', 'site_usage()']) await fails(`A signed-out visitor cannot call ${f.split('(')[0]}`, /permission denied/, null, `select ${f}`);
+  for (const f of ['create_team(\'x\')', 'my_space()', 'join_team(\'x\')', 'ask_instructor()', 'site_overview()', 'site_usage()', 'site_storage()']) await fails(`A signed-out visitor cannot call ${f.split('(')[0]}`, /permission denied/, null, `select ${f}`);
   log('Teammates see each other’s names, and outsiders do not', (await q(ben, `select name from profiles order by name`)).map(r => r.name).join() === 'Ann,Ben' && (await q(eve, `select name from profiles`)).map(r => r.name).join() === 'Eve');
   await denied('An outsider cannot see the team or its code', eve, `select * from teams where id = $1`, [team]);
   await denied('An outsider cannot see its members', eve, `select * from team_members where team_id = $1`, [team]);
@@ -39,6 +39,7 @@ try {
   await fails('Nobody can call the developer setup from the app', /permission denied/, eve, `select private.make_developer('eve@example.com')`);
   await fails('Nobody can see the site lists but the developer', /Only the developer/, eve, `select site_overview()`);
   await fails('Nobody can see the usage numbers but the developer', /Only the developer/, eve, `select site_usage()`);
+  await fails('Nobody can see the storage numbers but the developer', /Only the developer/, eve, `select site_storage()`);
   await fails('Only approved instructors can create a class', /Only approved instructors/, ann, `select create_class('x')`);
   await fails('A member cannot remove others', /Only a team owner/, ben, `select remove_member($1, $2)`, [team, ann]);
   await fails('A member cannot change the join code', /Only a team owner/, ben, `select reset_join_code($1)`, [team]);
@@ -124,6 +125,23 @@ try {
     log('A made-up time zone is ignored', (await use('Nowhere/Land')).weeks[0].week === now.weeks[0].week);
     const row = (await q(dev, `select site_overview() o`))[0].o.teams.find(t => t.name === 'Alpha'); log('The team list shows projects and last activity', row.projects >= 3 && Date.parse(row.last) > 0, JSON.stringify(row));
     await pg.query(`delete from studio_projects where id = any($1)`, [[P1, P2, P3, P4]]); }
+
+  // Storage numbers
+  { const room = async () => (await q(dev, `select site_storage() s`))[0].s, none = await room();
+    log('With no pictures, storage reports zero', none.pictures === 0 && none.bytes === 0 && none.largest.length === 0 && none.left_files === 0 && none.max_pictures === 3000, JSON.stringify(none));
+    log('The database size covers the whole server', none.database > 1e6 && none.database === Number((await pg.query(`select sum(pg_database_size(oid)) n from pg_database`)).rows[0].n), none.database);
+    const ps = (await pg.query(`insert into studio_projects (team_id, name, deleted) select (select id from teams where name = 'Alpha'), 'Secret ' || n, n = 2 from generate_series(1, 7) n returning id`)).rows.map(x => x.id);
+    const file = (folder, size, bucket = 'studio') => pg.query(`insert into storage.objects (bucket_id, name, metadata) values ($1, $2 || '/' || gen_random_uuid() || '.jpg', $3::jsonb)`, [bucket, folder, size === null ? null : JSON.stringify({ size, mimetype: 'image/jpeg' })]);
+    await file(ps[0], 100); await file(ps[0], 250); await file(ps[1], 900); for (const p of ps.slice(2)) await file(p, 10);
+    await file('99999999-2222-4333-8444-555555555555', 40); await file(ps[0], null);
+    await pg.query(`insert into storage.buckets (id, name) values ('other', 'other')`); await file('x', 5000, 'other');
+    const s = await room();
+    log('Storage adds up every file, in any store', s.bytes === 100 + 250 + 900 + 50 + 40 + 5000 && s.pictures === 10, JSON.stringify(s));
+    log('The five largest projects come first, by size', s.largest.length === 5 && s.largest[0].bytes === 900 && s.largest[0].deleted && s.largest[1].bytes === 350 && s.largest[1].files === 3 && !s.largest[1].deleted, JSON.stringify(s.largest));
+    log('They are listed by team, never by project', s.largest.every(x => x.who === 'Alpha' && !x.solo) && !/Secret/.test(JSON.stringify(s)) && !ps.some(p => JSON.stringify(s).includes(p)));
+    log('Pictures without a project are counted apart', s.left_files === 1 && s.left_bytes === 40);
+    await fails('An instructor cannot see the storage numbers', /Only the developer/, tess, `select site_storage()`);
+    await pg.query(`delete from storage.objects`); await pg.query(`delete from storage.buckets where id = 'other'`); await pg.query(`delete from studio_projects where id = any($1)`, [ps]); }
 
   // Pictures
   const id = '11111111-2222-4333-8444-555555555555', path = `${pid}/${id}.jpg`, other = n => `${pid}/${id.replace('1', n)}.jpg`, put = `insert into storage.objects (bucket_id, name) values ('studio', $1)`, see = `select name from storage.objects where name = $1`, rm = `delete from storage.objects where name = $1`;

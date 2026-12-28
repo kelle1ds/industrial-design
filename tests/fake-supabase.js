@@ -81,7 +81,7 @@ export async function makeServer({ pg, as, user }) {
           async upload(path, blob, o) {
             const b = (await pg.query('select * from storage.buckets where id = $1', [bucket])).rows[0];
             if (blob.size > Number(b.file_size_limit) || !b.allowed_mime_types.includes(o.contentType)) return { data: null, error: { message: 'The object exceeded the maximum allowed size or type' } };
-            const r = await q('insert into storage.objects (bucket_id, name) values ($1, $2) returning name', [bucket, path]);
+            const r = await q('insert into storage.objects (bucket_id, name, metadata) values ($1, $2, $3::jsonb) returning name', [bucket, path, JSON.stringify({ size: blob.size })]);
             if (!r.error) stored.set(path, new Blob([await blob.arrayBuffer()], { type: o.contentType })); return r;
           },
           async download(path) { const r = await q('select name from storage.objects where bucket_id = $1 and name = $2', [bucket, path]); return r.error ? r : r.data.length ? { data: stored.get(path), error: null } : { data: null, error: { message: 'Object not found' } }; },
