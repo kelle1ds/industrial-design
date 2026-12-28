@@ -366,7 +366,7 @@ function usageHtml(x, rows) {
 function adminView() {
   if (!adm) loadAdmin(); const d = adm.data, rows = (h, l) => `<div class="scroll"><table><thead><tr>${h.map(x => `<th scope="col">${x}</th>`).join('')}</tr></thead><tbody>${l.join('')}</tbody></table></div>`;
   const mail = a => e(a.email) + (a.confirmed ? '' : ' <span class="gap">(not confirmed)</span>'), asks = d ? d.accounts.filter(a => a.asked) : [], live = d ? d.teams.filter(t => !t.removed) : [], gone = d ? d.teams.filter(t => t.removed) : [];
-  return `<section class="admin"><div class="wrap"><div class="tool"><div><h1>Site admin</h1><p>Approve instructors, see who is using the site, and delete accounts, teams and projects. You can see the names of projects, but you can open only those of your own teams and classes.</p></div><button id="aload" data-act="aload">Refresh</button></div>
+  return `<section class="admin"><div class="wrap"><div class="tool"><div><h1>Site admin</h1><p>Approve instructors, see who is using the site, and delete accounts, teams and projects. You can see the names of projects, but you can open only those of your own teams and classes.</p></div><div class="row"><button id="aload" data-act="aload">Refresh</button><button id="aclose" data-act="aclose">Close</button></div></div>
   ${adm.err ? `<p class="gap" role="alert">${e(adm.err)}</p>` : ''}${!d ? (adm.err ? '' : '<p>Loading…</p>') : `
   <h2>Instructor requests</h2>${asks.length ? `<div class="list">${asks.map(a => `<div class="card"><h3>${e(a.name)}</h3><p>${mail(a)}</p><p class="soft">Anyone can type any name. Approve only an address you recognize.</p><div class="row"><button class="go" data-act="iset" data-id="${e(a.id)}" data-v="1">Approve</button><button data-act="iset" data-id="${e(a.id)}">Decline</button></div></div>`).join('')}</div>` : '<p>Nobody is waiting.</p>'}
   <h2 id="usage">Usage</h2>${usageHtml(adm.use, rows)}
@@ -512,7 +512,7 @@ const SUBMIT = {
 const TEAM_ACT = {
   chmail() { show(`<form id="chemail"><h2 id="dt">Change email</h2><p class="soft">You sign in with this address. We send a link to the new one, and the change happens once you open it.</p>${inp('email', 'New email', 'email', 'autocomplete="email"')}${inp('now', 'Current password', 'password', 'autocomplete="current-password"')}${err}<div class="row"><button class="go">Change email</button><button type="button" data-act="acct">Cancel</button></div></form>`) },
   chpw() { show(`<form id="chpass"><h2 id="dt">Change password</h2>${inp('now', 'Current password', 'password', 'autocomplete="current-password"')}${inp('pw', 'New password <small>At least 8 characters. Don’t reuse one from another site.</small>', 'password', 'minlength="8" autocomplete="new-password"')}${err}<div class="row"><button class="go">Change password</button><button type="button" data-act="acct">Cancel</button></div></form>`) },
-  admin() { dlg.close(); if (route() === 'admin') loadAdmin(); else location.hash = 'admin' }, aload(d, b) { b.disabled = true; loadAdmin() },
+  admin() { dlg.close(); if (route() === 'admin') loadAdmin(); else location.hash = 'admin' }, aload(d, b) { b.disabled = true; loadAdmin() }, aclose() { location.hash = 'overview' },
   iask: (d, b) => inDlg(b, async () => { await C.askInstructor(); projects(true); toast('Request sent') }),
   iset: (d, b) => (!d.sure || sure(b, d.sure)) && inDlg(b, async () => { await C.setInstructor(d.id, !!d.v); await loadAdmin(); toast('Saved') }),
   aproj: (d, b) => act(b.closest('td') || b.parentElement, () => adminBox(d.id)), adel: d => accountBox(d.id),
