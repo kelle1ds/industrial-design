@@ -302,6 +302,22 @@ window.makeCloud = (sb, ui) => {
   // Supabase warns against calling it back from inside this callback, hence the timeout.
   sb.auth.onAuthStateChange((ev, s) => setTimeout(() => { setUser(s?.user); if (ev === 'PASSWORD_RECOVERY') ui.recovery(); }, 0));
 
+  // The developer's deletions. If the project on screen is gone afterwards, it is closed.
+  async function manage(fn, args) {
+    await ok(sb.rpc(fn, args)); await loadTeams();
+    if (P && !S.every.some(t => t.projects.some(p => p.id === P.pid && !p.deleted))) { close(); ui.gone(); }
+  }
+  // Pictures of projects deleted for good. Files have to go through the storage service, 100 at a time.
+  async function clearPics() {
+    for (let n = 0; ;) {
+      const names = await ok(sb.rpc('site_left_behind', {}));
+      if (!names.length) return n;
+      const done = await ok(files().remove(names));
+      if (!done?.length) throw new Error('Some pictures could not be deleted. Try again from Storage, on this page.');
+      n += done.length;
+    }
+  }
+
   return {
     S, project, open, close, push, refetch, loadTeams, friendly, team, classData, pic, addPic,
     async picBlob(id) { const x = pic(id); return x.blob || await x.ready || null; },
@@ -322,6 +338,13 @@ window.makeCloud = (sb, ui) => {
     overview: () => ok(sb.rpc('site_overview', {})),
     storage: () => ok(sb.rpc('site_storage', {})),
     usage: () => ok(sb.rpc('site_usage', { zone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC' })),
+    projectsOf: holder => ok(sb.rpc('site_projects', { holder })),
+    hideProject: (project, hide) => manage('site_hide_project', { project, hide }),
+    deleteProject: project => manage('site_delete_project', { project }),
+    hideTeam: (team, hide) => manage('site_hide_team', { team, hide }),
+    deleteTeam: team => manage('site_delete_team', { team }),
+    deleteAccount: (target, address) => manage('site_delete_account', { target, address }),
+    clearPics,
     async makeLeader(t, member) { await ok(sb.rpc('make_leader', { team: t, member })); await loadTeams(); },
     async changePassword(now, next) {
       await prove(now); await auth(sb.auth.updateUser({ password: next }));
