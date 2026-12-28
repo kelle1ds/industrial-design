@@ -24,6 +24,7 @@ export async function makeDb() {
   await run('../supabase/schema.sql');
   await run('../supabase/002_usage_and_details.sql');
   await run('../supabase/003_storage.sql');
+  await run('../supabase/004_delete.sql');
   // Run one statement as a signed-in user (or as anon when uid is null).
   const as = (uid, sql, params = []) => pg.transaction(async tx => {
     await tx.query(`select set_config('request.uid', $1, true)`, [uid || '']);
