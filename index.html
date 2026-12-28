@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Industrial Design Studio</title>
+<title>Product Design Studio</title>
 <meta name="claude:search" content="A guided workspace that walks product and industrial design students through seven phases: brief, research, define, ideate, develop, detail and present. Students keep sketches and photos, map rival products, mix ideas, score concepts, log models, write a color, material and finish sheet and check manufacturing. Ink drawings on canary tracing paper. Also known as an ID project planner or design process journal.">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="format-detection" content="telephone=no">
@@ -11,14 +11,14 @@
 </head>
 <body>
 <header>
-  <div class="wrap bar">
-    <button id="projects" data-act="projects">Projects</button>
+  <div class="wrap bar"><b id="brand">Product Design Studio</b>
+    <button id="projects" data-act="projects">Projects</button><button id="pclose" class="text" data-act="pclose" hidden>Close project</button>
     <span class="push row"><span id="sync" role="status"></span><button id="undo" class="text" data-act="undo">Undo</button><label id="mel">Working as <select id="me"></select></label><button id="acct" data-act="acct" hidden>Sign in</button></span>
   </div>
   <nav aria-label="Phases"><div class="wrap scroll" id="nav"></div></nav>
   <div id="warn" hidden><div class="wrap">This browser is not saving your work. Open Projects and back it up before you close the page.</div></div>
 </header>
-<main id="main" tabindex="-1"><div class="hero"><div class="wrap"><h1>Industrial Design Studio</h1><p>Opening your project…</p></div></div></main>
+<main id="main" tabindex="-1"><div class="hero"><div class="wrap"><h1>Product Design Studio</h1><p>Opening your project…</p></div></div></main>
 <dialog id="dlg" aria-labelledby="dt"></dialog>
 <div id="toast" role="status" hidden></div>
 <script src="content.js"></script>

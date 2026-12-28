@@ -1,4 +1,4 @@
-# Industrial Design Studio
+# Product Design Studio
 
 A web app that walks product design and industrial design students through a project in seven phases. It is a companion to Design Challenge Studio and works the same way, with tools for visual and physical work.
 
