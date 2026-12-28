@@ -68,13 +68,25 @@ async function tidyPics() { try { const keep = used(db); for (const x of await s
 const loadImg = src => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => no(new Error('That file could not be read as a picture. Try a JPEG or PNG.')); i.src = src });
 async function toJpeg(src, max = 1200) { const i = await loadImg(src), k = Math.min(1, max / Math.max(i.naturalWidth, i.naturalHeight)), c = document.createElement('canvas'); c.width = Math.max(1, Math.round(i.naturalWidth * k)); c.height = Math.max(1, Math.round(i.naturalHeight * k)); const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(i, 0, 0, c.width, c.height); return { data: c.toDataURL('image/jpeg', .82), w: c.width, h: c.height } }
 async function shrink(file) { const url = URL.createObjectURL(file); try { return (await toJpeg(url)).data } finally { URL.revokeObjectURL(url) } }
+// Pictures in online projects are stored as JPEGs of at most 200 KB. Redrawing them also drops the location a phone saves in a photo.
+async function fit(src) { const i = await loadImg(src), c = document.createElement('canvas'), big = Math.max(i.naturalWidth, i.naturalHeight); let side = Math.min(1200, big);
+  for (let n = 0; n < 8; n++, side *= .8) { const k = side / big, g = c.getContext('2d'); c.width = Math.max(1, Math.round(i.naturalWidth * k)); c.height = Math.max(1, Math.round(i.naturalHeight * k)); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(i, 0, 0, c.width, c.height);
+    for (const q of [.85, .7, .55]) { const b = await new Promise(r => c.toBlob(r, 'image/jpeg', q)); if (!b) throw new Error('This browser could not prepare the picture.'); if (b.size <= 204800) return b } }
+  throw new Error('That picture is too detailed to store. Try a smaller one.') }
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+// The picture as a data URL, from this browser or from the open online project. Empty if it cannot be had.
+async function picData(id) { if (!TP) return PIC.get(id) || ''; const b = UUID.test(id) && await C.picBlob(id); return b ? new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = () => no(r.error); r.readAsDataURL(b) }) : '' }
 const drawn = id => /^svg:([ABCD]):(line|thumb|foam|render|blow)$/.exec(id || '');
-function picture(id, alt) { const m = drawn(id); if (m) return svg('<rect width="200" height="140" fill="#fffdf4"/>' + canArt(m[1], m[2]), alt); const d = PIC.get(id); return d ? `<img src="${d}" alt="${e(alt)}">` : '' }
+function picture(id, alt) { const m = drawn(id); if (m) return svg('<rect width="200" height="140" fill="#fffdf4"/>' + canArt(m[1], m[2]), alt);
+  if (TP) { if (!UUID.test(id)) return ''; const s = C.pic(id); return s.url ? `<img src="${s.url}" alt="${e(alt)}">` : `<span class="wait" data-pic="${id}" data-alt="${e(alt)}">${s.bad ? 'Picture not available' : 'Loading picture…'}</span>` }
+  const d = PIC.get(id); return d ? `<img src="${d}" alt="${e(alt)}">` : '' }
 const picBtn = (id, alt) => { const x = picture(id, alt); return x && `<button class="pic" data-act="zoom" data-id="${e(id)}" data-t="${e(alt)}" aria-label="Enlarge picture: ${e(alt)}">${x}</button>` };
 
 /* ---------- Data ---------- */
 const KEY = 'industrial-design-studio-v1';
 let db, tabs = {}, undo = [], stored = true, mixNow = 'A', prompt = 0;
+let C = null, TP = null, tundo = [], later = false;   // C: accounts and syncing. TP: the open online project, if any.
+const MAPS = ['brief', 'axes', 'scores', 'combo', 'ticks'];   // parts of a project that hold one value per box
 function clean(o) {
   const s = v => typeof v === 'string' || typeof v === 'number' ? String(v) : '', a = v => Array.isArray(v) ? v.map(s).filter(Boolean) : [], ob = v => v && typeof v === 'object' ? v : {};
   const p = { id: s(o.id) || uid(), name: s(o.name) || 'Untitled project', team: a(o.team), sample: !!o.sample, given: !!o.given, chosen: s(o.chosen), why: s(o.why), brief: {}, axes: {}, scores: {}, combo: {}, ticks: {} };
@@ -91,34 +103,49 @@ function clean(o) {
     return r });
   return p }
 function adopt(o) { if (!o || !Array.isArray(o.projects) || !o.projects.length) return false; db = { cur: String(o.cur || ''), me: String(o.me || ''), projects: o.projects.map(clean) }; return true }
-const cur = () => find(db.projects, db.cur) || db.projects[0];
-const me = () => { const t = cur().team; return t.includes(db.me) ? db.me : t[0] };
+const local = () => find(db.projects, db.cur) || db.projects[0], cur = () => TP || local();
+const me = () => { if (TP) return C.S.name; const t = cur().team; return t.includes(db.me) ? db.me : t[0] }, myKey = () => TP ? C.S.user.id : me();
+const dataOf = (k, x) => Object.fromEntries(T[k].f.map(f => [f[0], x[f[0]]]));
+function rebuild() { const r = C?.project(); TP = r ? Object.assign(clean(r.raw), { tid: r.tid, tname: r.tname, personal: r.personal, ro: r.ro, className: r.className, instructor: r.instructor, comments: r.comments }) : null }
+// A flat picture of a project, one line per card or box, so we can see exactly what an action changed.
+function snap(p) {
+  const m = new Map(), id = C?.S.user?.id;
+  for (const k of LISTS) for (const x of p[k]) m.set('entry\n' + k + '\n' + x.id, JSON.stringify(dataOf(k, x)));
+  for (const k of MAPS) for (const i in p[k]) if (p[k][i] !== '') m.set('entry\n' + k + '\n' + i, JSON.stringify({ v: p[k][i] }));
+  for (const x of p.ideas) if (x.votes.includes(id)) m.set('vote\n\n' + x.id, 'true');
+  for (const k of ['name', 'chosen', 'why']) m.set('meta\n\n' + k, JSON.stringify(p[k]));
+  return m }
+const diff = (a, b) => [...new Set([...a.keys(), ...b.keys()])].filter(k => a.get(k) !== b.get(k)).map(k => ({ k, before: a.get(k), after: b.get(k) }));
+function send(d, quiet) { C.push(d.map(x => { const [t, kind, id] = x.k.split('\n'); return { t, kind, id, before: x.before && JSON.parse(x.before), after: x.after && JSON.parse(x.after) } })); rebuild(); if (quiet) $('undo').disabled = false; else draw() }
 function save() { try { localStorage.setItem(KEY, JSON.stringify(db)); stored = true } catch { stored = false } $('warn').hidden = stored }
-function change(fn, quiet) { undo.push(JSON.stringify(db)); if (undo.length > 40) undo.shift(); fn(cur()); save(); if (quiet) $('undo').disabled = false; else draw() }
+function change(fn, quiet) {
+  if (TP) { if (TP.ro) return; const a = snap(TP); fn(TP); const d = diff(a, snap(TP)); if (d.length) { tundo.push(d); if (tundo.length > 40) tundo.shift(); send(d, quiet) } else if (!quiet) draw(); return }
+  undo.push(JSON.stringify(db)); if (undo.length > 40) undo.shift(); fn(cur()); save(); if (quiet) $('undo').disabled = false; else draw() }
 
 /* ---------- Views ---------- */
 const tick = on => `<svg viewBox="0 0 20 20" role="img" aria-label="${on ? 'Done' : 'Not done'}"><rect x="1.5" y="1.5" width="17" height="17" fill="${on ? '#1b1a17' : 'none'}" stroke="#1b1a17" stroke-width="2"/>${on ? '<path d="M5 10.5l3.4 3.4L15 6.5" fill="none" stroke="#fff" stroke-width="2.4"/>' : ''}</svg>`;
 const goBtn = (k, txt, cls = '') => `<button id="go-${k}" class="${cls}" data-act="tool" data-k="${k}">${txt}</button>`;
-const route = () => { const h = location.hash.slice(1); return PH.some(p => p.id === h) || ['toolbox', 'case-study'].includes(h) ? h : 'overview' };
+const route = () => { const h = location.hash.slice(1); return PH.some(p => p.id === h) || ['toolbox', 'case-study'].includes(h) || h === 'comments' && talks() ? h : h.startsWith('class/') && C?.S.classes.some(k => k.id === h.slice(6)) ? 'class' : h === 'admin' && C?.S.role.developer ? 'admin' : 'overview' };
 const done = (h, p) => h.ck.map(c => !!c[2](p, u));
 const table = (t, p, l) => `<div class="scroll"><table><thead><tr>${t.cols.map(c => `<th scope="col">${c[0]}</th>`).join('')}</tr></thead><tbody>${l.map(x => `<tr>${t.row(x, p, u).map(c => `<td>${e(c)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
 const sorted = (k, p) => T[k].sort ? [...p[k]].sort(T[k].sort) : p[k];
 
 function home(p) {
   const nx = PH.flatMap(h => h.ck.map(c => [h, c])).find(([, c]) => !c[2](p, u));
-  const start = `<section id="start"><div class="wrap"><div class="tool"><div><h2>Start your own project</h2><p>Bring your own idea or your instructor’s brief, or take one of these. Each starter fills in the brief and nothing else. The research is yours to do.</p></div><button id="pnew" class="go" data-act="pnew">Start a blank project</button>${p.sample ? '' : '<button id="psample" data-act="psample">See the worked example</button>'}</div>
-  <div class="list">${CHALLENGES.map(([k, n, f, b]) => `<div class="card"><small>${f}</small><h3>${n}</h3><p>${b.problem}</p><div class="foot">${p.name === n ? 'Open now' : `<button id="ch-${k}" data-act="chal" data-w="${k}" aria-label="Start: ${n}">${db.projects.some(x => x.name === n) ? 'Continue' : 'Start'}</button>`}</div></div>`).join('')}</div></div></section>`;
+  const go = n => !teamsNow().length && (db.projects.some(x => x.name === n) || C?.S.user && shared(C.S.space, n)) ? 'Continue' : 'Start';
+  const start = p.ro ? '' : `<section id="start"><div class="wrap"><div class="tool"><div><h2>Start your own project</h2><p>Bring your own idea or your instructor’s brief, or take one of these. Each starter fills in the brief and nothing else. The research is yours to do.</p></div><button id="pnew" class="go" data-act="pnew">Start a blank project</button>${p.sample && !TP ? '' : '<button id="psample" data-act="psample">See the worked example</button>'}</div>
+  <div class="list">${CHALLENGES.map(([k, n, f, b]) => `<div class="card"><small>${f}</small><h3>${n}</h3><p>${b.problem}</p><div class="foot">${p.name === n && !teamsNow().length ? 'Open now' : `<button id="ch-${k}" data-act="chal" data-w="${k}" aria-label="${go(n)}: ${n}">${go(n)}</button>`}</div></div>`).join('')}</div></div></section>`;
   return `<div class="hero"><div class="wrap"><h1>${e(p.name)}</h1><p>${e(p.brief.problem) || 'Start with the brief: what is the problem, and who has it?'}</p>
-  <div class="row">${nx ? `<button id="next" class="next" data-act="tool" data-k="${nx[1][1]}">Next in ${nx[0].t}: ${e(nx[1][0].charAt(0).toLowerCase() + nx[1][0].slice(1))}</button>` : '<a class="btn next" href="#case-study">Every step is done. Open the case study</a>'}${p.sample ? '<small>This is a worked example. Its people, numbers and quotes are made up. Change anything you like.</small>' : ''}</div>
+  <div class="row">${p.ro ? (C.S.classes.length ? `<a class="btn next" href="#class/${e(C.team(p.tid)?.classId)}">Back to ${e(p.className || 'the class')}</a>` : '') : nx ? `<button id="next" class="next" data-act="tool" data-k="${nx[1][1]}">Next in ${nx[0].t}: ${e(nx[1][0].charAt(0).toLowerCase() + nx[1][0].slice(1))}</button>` : '<a class="btn next" href="#case-study">Every step is done. Open the case study</a>'}${p.sample ? '<small>This is a worked example. Its people, numbers and quotes are made up. Change anything you like.</small>' : ''}${TP ? cbtn('project', '', 'Comment on the project') + `<small>${p.ro ? `This is ${e(p.tname)}’s work. As the instructor you can read it and comment, but not change it.` : (p.personal ? `Saved in your account. Sign in on any computer to open it.${p.instructor ? '' : ' Only you can see it.'}` : `Shared with ${e(p.tname)}. Everyone on the team can edit it.`) + (p.instructor ? ` ${e(p.instructor)} can read it and comment.` : '')}</small>` : ''}</div>
   <div class="line">${PH.map((h, i) => { const d = done(h, p), k = d.filter(Boolean).length; return `<a class="st" href="#${h.id}">${stage(i)}<span><b>${h.t}</b><em>${h.q}</em><i><span class="dots">${d.map((_, j) => `<u class="${j < k ? 'on' : ''}"></u>`).join('')}</span>${k} of ${d.length} steps done</i></span></a>` }).join('')}</div></div></div>
   ${p.sample ? start : ''}
   <section><div class="wrap"><div class="tool"><div><h2>What you should have after each phase</h2><p>If you cannot put these on the table at a review, you are not ready to move on.</p></div></div><div class="scroll"><table><thead><tr><th scope="col">Phase</th><th scope="col">Bring to the review</th><th scope="col">Common tools</th></tr></thead><tbody>${PH.map(h => `<tr><th scope="row"><a href="#${h.id}">${h.t}</a></th><td>${h.out}</td><td>${TOOLS.filter(t => t[2].includes(h.id)).slice(0, 4).map(t => t[0]).join('; ')}</td></tr>`).join('')}</tbody></table></div></div></section>
   <section><div class="wrap"><div class="tool"><div><h2>Where you changed course</h2><p>The phases are drawn in a row, but real projects loop. Each time you go back, note what you learned.</p></div>${goBtn('loops', p.loops.length ? 'Open the list' : 'Record one')}</div>${p.loops.length ? `<div class="list">${p.loops.map(l => `<div class="card"><h3>${e(T.loops.h(l))}</h3><p>${e(l.learned)}</p>${l.change ? `<p><b>What changed:</b> ${e(l.change)}</p>` : ''}</div>`).join('')}</div>` : '<p class="soft">Nothing recorded yet.</p>'}</div></section>${p.sample ? '' : start}${refs('overview')}` }
 
-const foot = (k, x, extra = '') => `<div class="foot">${extra}<span>${e(x.by)}</span><button id="ed-${e(x.id)}" class="text push" data-act="edit" data-k="${k}" data-id="${e(x.id)}" aria-label="Edit ${T[k].one}">Edit</button></div>`;
+const foot = (k, x, extra = '') => `<div class="foot">${extra}<span>${e(x.by)}</span><span class="push">${cbtn(k, x.id)}<button id="ed-${e(x.id)}" class="text" data-act="edit" data-k="${k}" data-id="${e(x.id)}" aria-label="Edit ${T[k].one}">Edit</button></span></div>`;
 function note(k, x) { const s = k === 'crits' ? [x.from, 'after ' + x.phase].filter(Boolean).join(', ') : x.credit && 'From: ' + x.credit; return `<div class="note">${picBtn(x.pic, x.text)}<p>${e(x.text)}</p>${s ? `<small>${e(s)}</small>` : ''}${foot(k, x)}</div>` }
 function card(k, x, p) {
-  const t = T[k], g = t.tag?.(x), on = k === 'ideas' && x.votes.includes(me());
+  const t = T[k], g = t.tag?.(x), on = k === 'ideas' && x.votes.includes(myKey());
   return `<div class="card">${k === 'cmf' && !picture(x.pic, '') ? `<div class="swatch" style="background:${e(x.color)}"></div>` : picBtn(x.pic, t.h(x, p, u))}${g ? `<span class="tag ${g[1] || ''}">${e(k === 'ideas' && p.chosen === x.id ? 'Chosen concept' : g[0])}</span>` : ''}<h3>${e(t.h(x, p, u))}</h3><dl>${t.b(x, p, u).filter(b => b[1]).map(b => `<div><dt>${b[0]}</dt><dd>${e(b[1])}</dd></div>`).join('')}</dl>${foot(k, x, k === 'ideas' ? `<button id="vo-${e(x.id)}" data-act="vote" data-id="${e(x.id)}" aria-pressed="${on}" ${on ? 'style="border-color:var(--red)"' : ''}>${plural(x.votes.length, 'vote')}</button>` : '')}</div>` }
 const head = t => `<div class="tool"><div><h2>${t.t}</h2><p>${t.d}</p></div>`;
 
@@ -157,7 +184,7 @@ const kitList = l => `<div class="kit">${l.map(t => `<div><h3>${t[0]}</h3><p>${t
 function phase(h, p) {
   const k = h.tools.includes(tabs[h.id]) ? tabs[h.id] : h.tools[0], i = PH.indexOf(h), nx = PH[i + 1], d = done(h, p);
   return `<div class="head" style="--c:${h.c}"><div class="wrap">${stage(i, 'big')}<div><h1>${h.t}</h1><p>${h.d}</p><p><b>Bring to the review:</b> ${h.out.charAt(0).toLowerCase() + h.out.slice(1)}.</p></div><div><h3 style="margin-bottom:8px">Before you move on</h3><ul class="checks">${h.ck.map((c, j) => `<li>${tick(d[j])}<span>${c[0]}</span></li>`).join('')}</ul></div></div></div>
-  <section><div class="wrap"><div class="tabs">${h.tools.map(t => `<button id="tab-${t}" data-act="tool" data-k="${t}" aria-pressed="${t === k}">${T[t].t}</button>`).join('')}</div>${toolView(k, p, h)}</div></section>
+  <section><div class="wrap"><div class="tabs">${h.tools.map(t => `<button id="tab-${t}" data-act="tool" data-k="${t}" aria-pressed="${t === k}">${T[t].t}</button>`).join('')}${cbtn('phase', h.id, 'Comment on this phase')}</div>${toolView(k, p, h)}</div></section>
   <section class="noprint"><div class="wrap"><h2>What to use in this phase</h2>${kitList(TOOLS.filter(t => t[2].includes(h.id)))}</div></section>
   ${canSave ? `<section class="noprint"><div class="wrap"><div class="tool" style="margin:0"><div><h2>Download this phase</h2><p>A Word document with everything recorded in ${h.t}, pictures included.</p></div><button id="word" data-act="word" data-h="${h.id}">Download ${h.t} (Word)</button></div></div></section>` : ''}${refs(h.id)}
   <section class="noprint"><div class="wrap row steps">${i ? `<a href="#${PH[i - 1].id}">Back to ${PH[i - 1].t}</a>` : ''}<a class="push" href="#${nx ? nx.id : 'case-study'}"><b>${nx ? 'Continue to ' + nx.t : 'Open the case study'}</b></a></div></section>` }
@@ -181,23 +208,25 @@ function caseStudy(p) {
 const caseView = p => `<section class="noprint"><div class="wrap"><div class="tool" style="margin:0"><div><h2>Case study draft</h2><p>Built from what you recorded, in the order a portfolio reviewer expects. Cut it hard before you show it.</p></div><div class="row"><button id="copyr" class="go" data-act="copyr">Copy the text</button>${canSave ? '<button id="wordall" data-act="word">Download everything (Word)</button>' : ''}</div></div></div></section><section><div class="wrap"><article class="report" id="rep">${caseStudy(p)}</article></div></section>`;
 
 function draw() {
-  const p = cur(), r = route(), f = document.activeElement?.id; db.cur = p.id;
-  $('projects').textContent = 'Projects: ' + p.name; $('undo').disabled = !undo.length;
+  const p = cur(), r = route(), was = document.activeElement, f = was?.id, at = was && /^(TEXTAREA|INPUT)$/.test(was.tagName) && was.type !== 'checkbox' ? [was.selectionStart, was.selectionEnd, was.scrollTop] : null, apart = r === 'class' || r === 'admin'; if (!TP) db.cur = p.id; later = false;
+  $('mel').hidden = !!TP; $('acct').hidden = !C; $('acct').textContent = C?.S.user ? C.S.name || 'Account' : 'Sign in'; syncText(); document.querySelector('nav').hidden = apart;
+  $('projects').textContent = apart ? 'Projects' : 'Projects: ' + p.name; $('undo').disabled = !(TP ? tundo : undo).length;
   $('me').innerHTML = p.team.map(t => `<option ${t === me() ? 'selected' : ''}>${e(t)}</option>`).join('');
-  const x = $('nav').scrollLeft; $('nav').innerHTML = [['overview', 'Overview'], ...PH.map(h => [h.id, h.t]), ['toolbox', 'Toolbox'], ['case-study', 'Case study']].map(n => `<a id="nav-${n[0]}" href="#${n[0]}" ${n[0] === r ? 'aria-current="page"' : ''}>${n[1]}</a>`).join(''); $('nav').scrollLeft = x;
-  $('main').innerHTML = r === 'overview' ? home(p) : r === 'toolbox' ? toolbox() : r === 'case-study' ? caseView(p) : phase(PH.find(h => h.id === r), p);
-  if (f && !dlg.open) $(f)?.focus({ preventScroll: true }) }
+  const x = $('nav').scrollLeft; $('nav').innerHTML = [['overview', 'Overview'], ...PH.map(h => [h.id, h.t]), ['toolbox', 'Toolbox'], ['case-study', 'Case study'], ...(talks() ? [['comments', 'Comments' + (n => n ? ` (${n})` : '')(new Set(p.comments.filter(c => !c.done).map(c => c.kind + '\n' + c.target)).size)]] : [])].map(n => `<a id="nav-${n[0]}" href="#${n[0]}" ${n[0] === r ? 'aria-current="page"' : ''}>${n[1]}</a>`).join(''); $('nav').scrollLeft = x;
+  $('main').innerHTML = r === 'admin' ? adminView() : r === 'class' ? classView(location.hash.slice(7)) : r === 'comments' ? comments() : r === 'overview' ? home(p) : r === 'toolbox' ? toolbox() : r === 'case-study' ? caseView(p) : phase(PH.find(h => h.id === r), p);
+  if (p.ro && !apart) { const q = c => $('main').querySelectorAll(c); for (const b of q('.map [data-act=edit]')) b.removeAttribute('data-act'); for (const b of q('[data-act=add],[data-act=edit],[data-act=sched],[data-act=tosketch]')) b.remove(); for (const b of q('[data-act=vote],[data-act=choose],[data-act=mix],[data-set],[data-cell],[data-tick]')) b.disabled = true }
+  if (f && !dlg.open) { const b = $(f); b?.focus({ preventScroll: true }); if (at && b?.setSelectionRange && at[0] !== null) { b.setSelectionRange(at[0], at[1]); b.scrollTop = at[2] } } }
 function open(k) { const h = PH.find(x => x.tools.includes(k)); tabs[h.id] = k; if (route() === h.id) draw(); else location.hash = h.id }
 
 /* ---------- Dialogs ---------- */
 const dlg = $('dlg'); let form = null, opener = '', busy = false;
-function show(html, wide) { if (!dlg.open) opener = document.activeElement?.id || ''; dlg.className = wide ? 'wide' : ''; dlg.innerHTML = html; if (!dlg.open) dlg.showModal(); dlg.scrollTop = 0 }
-dlg.addEventListener('close', () => { if (dlg.open) return; form = null; busy = false; document.body.append($('toast')); $(opener)?.focus({ preventScroll: true }) });
+function show(html, wide) { document.body.append($('toast')); talking = null; if (!dlg.open) opener = document.activeElement?.id || ''; dlg.className = wide ? 'wide' : ''; dlg.innerHTML = html; if (!dlg.open) dlg.showModal(); dlg.scrollTop = 0 }
+dlg.addEventListener('close', () => { if (dlg.open) return; form = null; talking = null; busy = false; document.body.append($('toast')); $(opener)?.focus({ preventScroll: true }); setTimeout(nextClash, 0) });
 const label = (k, x) => T[k].h(x, cur(), u);
 function field([k, l, ty = 'text', o, req], v, p) {
   const id = 'f-' + k, a = `id="${id}" name="${k}" ${req ? 'required' : ''}`, hint = typeof o === 'string' && !['ref', 'refs'].includes(ty) && o ? `<small>${o}</small>` : '', opt = (val, txt) => `<option value="${e(val)}" ${val === v ? 'selected' : ''}>${e(txt)}</option>`;
   if (ty === 'refs') { const l2 = p[o]; return `<fieldset><legend>${l}</legend>${l2.length ? l2.map((x, i) => `<label><input type="checkbox" id="${id}-${i}" name="${k}" value="${e(x.id)}" ${(v || []).includes(x.id) ? 'checked' : ''}><span>${e(label(o, x))}</span></label>`).join('') : `<p class="soft">Nothing to link yet. Add entries under ${T[o].t} first.</p>`}</fieldset>` }
-  if (ty === 'pic') return `<div><label for="${id}-file">${l}<small>Choose a file or take a photo. You can also paste a screenshot.</small><input id="${id}-file" type="file" data-pic accept="image/jpeg,image/png,image/webp"></label><input type="hidden" id="f-pic" name="pic" value="${e(v)}"><div class="prev" id="prev">${picture(v, 'Current picture')}</div><button type="button" id="nopic" class="text" data-act="nopic" ${picture(v, '') ? '' : 'hidden'}>Remove the picture</button></div>`;
+  if (ty === 'pic') return `<div><label for="${id}-file">${l}<small>Choose a file or take a photo. You can also paste a screenshot.${TP ? ` ${readers()} can see it. Leave out faces and private details.` : ''}</small><input id="${id}-file" type="file" data-pic accept="image/jpeg,image/png,image/webp"></label><input type="hidden" id="f-pic" name="pic" value="${e(v)}"><div class="prev" id="prev">${picture(v, 'Current picture')}</div><button type="button" id="nopic" class="text" data-act="nopic" ${picture(v, '') ? '' : 'hidden'}>Remove the picture</button></div>`;
   let c;
   if (ty === 'area') c = `<textarea ${a} maxlength="4000">${e(v)}</textarea>`;
   else if (ty === 'select' || ty === 'phase') c = `<select ${a}>${(ty === 'phase' ? PN : k === 'weight' ? ['1', '2', '3', '4', '5'] : o).map(x => `<option ${x === (v || (ty === 'phase' ? '' : o[0])) ? 'selected' : ''}>${x}</option>`).join('')}</select>`;
@@ -210,15 +239,17 @@ function field([k, l, ty = 'text', o, req], v, p) {
   return `<label for="${id}">${l}${hint}${c}</label>` }
 const PF = [['name', 'Project name', 'text', '', 1], ['team', 'Team members', 'area', 'One name per line. First names are enough.', 1]];
 const SF = [['from', 'Project starts', 'date', '', 1], ['to', 'Final review', 'date', '', 1]];
-const fieldsOf = f => f.k ? T[f.k].f : f.sched ? SF : PF;
+const fieldsOf = f => f.k ? T[f.k].f : f.sched ? SF : f.tid || f.id && f.id === TP?.id ? PF.slice(0, 1) : PF;   // an online project's team comes from its members
+const projOf = id => TP?.id === id ? TP : find(db.projects, id);
 function openForm(f, v, msg) {
-  const p = cur(), x = f.id && (f.k ? find(p[f.k], f.id) : find(db.projects, f.id)); if (f.id && !x) return;
+  const p = cur(), x = f.id && (f.k ? find(p[f.k], f.id) : projOf(f.id)); if (f.id && !x && !v) return;
+  if (TP && f.k && f.id) f.base = x ? JSON.stringify(dataOf(f.k, x)) : '';
   v = v || (x ? (f.k ? x : { ...x, team: x.team.join('\n') }) : { ...(f.k && T[f.k].f.some(a => a[0] === 'date') ? { date: day() } : {}), ...(f.sched ? { from: day(), to: day(98) } : {}), group: f.g, phase: f.k === 'loops' ? '' : PH.find(h => h.id === route())?.t });
-  show(`<form id="form"><h2 id="dt">${f.k ? (x ? 'Edit ' : 'New ') + T[f.k].one : f.sched ? 'Fill in a schedule' : x ? 'Project details' : 'New project'}</h2>${f.sched ? '<p class="soft">Adds seven milestones, one for each phase, with more time where projects usually need it. You can edit them all afterward.</p>' : ''}${fieldsOf(f).map(a => field(a, v[a[0]], p)).join('')}<p id="ferr" class="gap" role="alert" ${msg ? '' : 'hidden'}>${e(msg)}</p><div class="row"><button class="go">${f.sched ? 'Add milestones' : 'Save'}</button><button type="button" data-act="close">Cancel</button>${x && f.k ? '<button type="button" class="text push" data-act="del">Delete</button>' : ''}</div></form>`); form = f }
+  show(`<form id="form"><h2 id="dt">${f.k ? (x ? 'Edit ' : 'New ') + T[f.k].one : f.sched ? 'Fill in a schedule' : x ? 'Project details' : f.tid && !C.team(f.tid)?.personal ? 'New project for ' + e(C.team(f.tid)?.name) : 'New project'}</h2>${f.sched ? '<p class="soft">Adds seven milestones, one for each phase, with more time where projects usually need it. You can edit them all afterward.</p>' : ''}${fieldsOf(f).map(a => field(a, v[a[0]], p)).join('')}<p id="ferr" class="gap" role="alert" ${msg ? '' : 'hidden'}>${e(msg)}</p><div class="row"><button class="go">${f.sched ? 'Add milestones' : 'Save'}</button><button type="button" data-act="close">Cancel</button>${x && f.k ? '<button type="button" class="text push" data-act="del">Delete</button>' : ''}</div></form>`); form = f; busy = false }
 function values() { const o = {}, d = new FormData($('form')); for (const [k, , ty] of fieldsOf(form)) o[k] = ty === 'refs' ? d.getAll(k) : String(d.get(k) ?? '').trim(); return o }
 const SHARE = [['Brief agreed', 5], ['Research wall and product map', 15], ['Insights, criteria and mood board', 10], ['Sketch review with three or more concepts', 20], ['Models and tests of the chosen concept', 25], ['Final CAD, CMF sheet and parts list', 15], ['Boards, final model and files', 10]];
 document.addEventListener('submit', ev => {
-  ev.preventDefault(); if (ev.target.id !== 'form' || !form) return;
+  ev.preventDefault(); for (const b of ev.target.querySelectorAll('[data-act=showpw]')) showPw(b, false); if (SUBMIT[ev.target.id]) return act(ev.target, SUBMIT[ev.target.id]); if (ev.target.id !== 'form' || !form) return;
   const o = values(), f = form, fail = m => { $('ferr').textContent = m; $('ferr').hidden = false };
   if (busy) return fail('The picture is still loading. Try again in a moment.');
   const need = fieldsOf(f).find(a => a[4] && !o[a[0]]); if (need) return fail('Fill in “' + need[1] + '” to save.');
@@ -226,25 +257,227 @@ document.addEventListener('submit', ev => {
   if (f.k === 'morph' && u.opts(o).length < 2) return fail('List at least two ways, one per line.');
   if (f.sched) { const a = new Date(o.from + 'T12:00'), b = new Date(o.to + 'T12:00'), n = Math.round((b - a) / 864e5); if (!(n >= 14)) return fail('The final review needs to be at least two weeks after the start.');
     dlg.close(); return change(p => { let s = 0; SHARE.forEach(([t, w], i) => { s += w; const d = new Date(a); d.setDate(d.getDate() + Math.round(n * s / 100)); p.plan.push({ id: uid(), by: me(), title: t, phase: PN[i], due: iso(d), owner: '', status: 'To do' }) }) }) }
-  if (!f.k) { o.team = [...new Set(o.team.split(/[\n,]/).map(s => s.trim()).filter(Boolean))]; if (!o.team.length) return fail('Add at least one team member.') }
-  dlg.close();
-  change(p => { if (f.k) { const x = f.id && find(p[f.k], f.id); if (x) Object.assign(x, o); else p[f.k].push({ id: uid(), by: me(), ...(f.k === 'ideas' ? { votes: [] } : {}), ...o }) }
-    else if (f.id) Object.assign(find(db.projects, f.id), o); else addProject(clean({ ...o, id: uid() })) });
+  if (f.base !== undefined && TP) { const x = find(TP[f.k], f.id), now = x ? JSON.stringify(dataOf(f.k, x)) : '';
+    if (now !== f.base) { f.base = now; return fail(x ? mate() + ' changed this card while you were editing. Save again to replace that version, or cancel to keep it.' : mate() + ' deleted this card while you were editing. Save again to bring it back, or cancel.') } }
+  if (f.tid) return act(ev.target, async () => { const id = await C.create(f.tid, o); dlg.close(); await openTeam(id); scrollTo(0, 0) });
+  if (!f.k && o.team !== undefined) { o.team = [...new Set(o.team.split(/[\n,]/).map(s => s.trim()).filter(Boolean))]; if (!o.team.length) return fail('Add at least one team member.') }
+  dlg.close(); if (!f.k && !f.id) leaveTeam();
+  change(p => { if (f.k) { const x = f.id && find(p[f.k], f.id); if (x) Object.assign(x, o); else p[f.k].push({ id: f.id || uid(), by: me(), ...(f.k === 'ideas' ? { votes: [] } : {}), ...o }) }
+    else if (f.id) Object.assign(projOf(f.id), o); else addProject(clean({ ...o, id: uid() })) });
   if (!f.k && !f.id) { location.hash = 'overview'; scrollTo(0, 0) } });
 function addProject(p) { db.projects.push(p); db.cur = p.id; tabs = {} }
-async function takePic(file) { const f = form; if (!file || !$('f-pic')) return; busy = true; try { const data = await shrink(file); if (form !== f) return; const id = await keepPic(data); if (form !== f) return; $('f-pic').value = id; $('prev').innerHTML = picture(id, 'New picture'); $('nopic').hidden = false } catch (x) { if (form === f) { $('ferr').textContent = x.message; $('ferr').hidden = false } } finally { busy = false } }
+async function online(file) { const pid = TP.id, url = URL.createObjectURL(file); try { const b = await fit(url); if (TP?.id !== pid) throw new Error('You left the project before the picture was saved.'); return await C.addPic(b) } finally { URL.revokeObjectURL(url) } }
+async function takePic(file) { const f = form; if (!file || !$('f-pic')) return; busy = true; $('ferr').hidden = true; try { let id; if (TP) id = await online(file); else { const data = await shrink(file); if (form !== f) return; id = await keepPic(data) } if (form !== f) return; $('f-pic').value = id; $('prev').innerHTML = picture(id, 'New picture'); $('nopic').hidden = false } catch (x) { if (form === f) { $('ferr').textContent = C ? C.friendly(x) : x.message; $('ferr').hidden = false } } finally { if (form === f) busy = false } }
 document.addEventListener('paste', ev => { const f = [...ev.clipboardData?.files || []].find(x => x.type.startsWith('image/')); if (f && form && $('f-pic')) { ev.preventDefault(); takePic(f) } });
-function projects() {
-  show(`<div class="stackd"><h2 id="dt">Projects</h2><p class="soft">Saved only in this browser. Teammates cannot see them unless you send a backup file, which includes the pictures.</p><div>${db.projects.map((p, i) => `<div class="proj"><b>${e(p.name)}${p.id === cur().id ? ' <small>(open)</small>' : ''}</b>${p.id === cur().id ? `<button data-act="pedit" data-id="${e(p.id)}">Name and team</button>` : `<button data-act="popen" data-id="${e(p.id)}">Open</button>`}${db.projects.length > 1 ? `<button class="text" data-act="pdel" data-id="${e(p.id)}">Delete</button>` : ''}</div>`).join('')}</div>
-  <div class="row"><button class="go" data-act="pnew">Start a blank project</button><button data-act="psample">Open the worked example</button></div><h3>Back up or move “${e(cur().name)}”</h3><div class="row">${canSave ? '<button data-act="psave">Download a backup</button>' : ''}<button data-act="pcopy">Copy backup text</button></div>
+// Shows the menu at once, then again if the server has news and nothing has been typed yet.
+function projects(fresh) {
+  const on = C?.S.user;
+  if (on && fresh !== true) { const seen = () => JSON.stringify([C.S.teams, C.S.space, C.S.classes, C.S.role, C.S.waiting]), was = seen(); C.loadTeams().then(() => { if (dlg.open && $('tjoin') && seen() !== was && ![...dlg.querySelectorAll('input:not([type=file]),textarea')].some(i => i.value)) { const y = dlg.scrollTop; projects(true); dlg.scrollTop = y } }).catch(() => { }) }
+  show(`<div class="stackd"><h2 id="dt">Projects</h2>${teamsHtml()}<h3>In this browser</h3><p class="soft">Saved only in this browser. ${on ? 'Copy one online to open it on other computers or share it with a team.' : 'Teammates cannot see them unless you send a backup file, which includes the pictures.'}</p><div>${db.projects.map(p => { const open = !TP && p.id === cur().id; return `<div class="proj"><b>${e(p.name)}${open ? ' <small>(open)</small>' : ''}</b>${open ? `<button data-act="pedit" data-id="${e(p.id)}">Name and team</button>` : `<button data-act="popen" data-id="${e(p.id)}">Open</button>`}${on ? `<button data-act="copyto" data-id="${e(p.id)}">Copy online</button>` : ''}${db.projects.length > 1 ? `<button class="text" data-act="pdel" data-id="${e(p.id)}">Delete</button>` : ''}</div>` }).join('')}</div>
+  <div class="row">${on ? '' : '<button class="go" data-act="pnew">Start a blank project</button>'}<button data-act="psample">Open the worked example</button></div><h3>Back up or move “${e(cur().name)}”</h3><div class="row">${canSave ? '<button data-act="psave">Download a backup</button>' : ''}<button data-act="pcopy">Copy backup text</button></div>
   <label for="file">Open a backup file<input id="file" type="file" accept=".json,application/json"></label><label for="paste">Or paste backup text<textarea id="paste"></textarea></label><p id="perr" class="gap" role="alert" hidden></p><div class="row"><button data-act="pimport">Open pasted text</button><button class="push" data-act="close">Close</button></div></div>`) }
-const backup = p => { const pics = {}; for (const id of used({ projects: [p] })) if (PIC.has(id)) pics[id] = PIC.get(id); return JSON.stringify({ app: KEY, project: p, pics }) };
+async function backup(p) {
+  const q = clean(p), pics = {}; let lost = 0; if (TP) for (const x of q.ideas) x.votes = [];
+  for (const id of used({ projects: [q] })) if (!drawn(id)) { const d = await picData(id); if (d) pics[id] = d; else lost++ }
+  if (lost) toast(plural(lost, 'picture') + ' could not be included in the backup.'); return JSON.stringify({ app: KEY, project: q, pics }) }
 async function importText(s) {
   let o; try { o = JSON.parse(s) } catch { }
   if (o?.app !== KEY || !o.project) { $('perr').textContent = 'That is not a backup from this app. Check that you copied all of it.'; $('perr').hidden = false; return }
-  dlg.close(); const p = clean({ ...o.project, id: uid() });
+  dlg.close(); leaveTeam(); const p = clean({ ...o.project, id: uid() });
   for (const [id, d] of Object.entries(o.pics || {})) if (DATA.test(d)) { const n = await keepPic(d); for (const k of LISTS) for (const x of p[k]) if (x.pic === id) x.pic = n }
   change(() => addProject(p)); location.hash = 'overview'; toast('Opened as a separate project') }
+
+/* ---------- Comments: one thread per card, phase or project. A thread is open until someone marks it done. ---------- */
+const talks = () => !!TP && (!!TP.className || TP.comments.length > 0), isOpen = l => l.some(c => !c.done);
+const thread = (k, id) => TP.comments.filter(c => c.kind === k && c.target === id);
+function cbtn(k, id, txt = 'Comment') {
+  if (!talks()) return ''; const l = thread(k, id), o = isOpen(l);
+  return `<button id="ct-${k}-${e(id)}" class="talk ${o ? 'open' : ''} ${T[k] ? 'text' : ''}" data-act="talk" data-k="${k}" data-id="${e(id)}">${l.length ? plural(l.length, 'comment') + (o ? '' : ', done') : txt}</button>` }
+function about(k, id) {
+  if (k === 'project') return 'The whole project'; if (k === 'phase') return find(PH, id)?.t + ' phase';
+  const x = find(TP[k] || [], id); return T[k].t + ': ' + (!x ? 'a card that was deleted' : T[k].h ? T[k].h(x, TP, u) : x.text) }
+const said = l => l.map(c => `<div class="said ${c.teacher ? 'teacher' : ''}"><small><b>${e(c.by)}</b>${c.teacher ? ' (instructor)' : ''}, ${new Date(c.at).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</small><p>${e(c.body)}</p>${c.mine ? `<div><button class="text" data-act="cdrop" data-id="${e(c.id)}" aria-label="Delete your comment">Delete</button></div>` : ''}</div>`).join('');
+const doneBtn = (k, id, l) => `<button data-act="cdone" data-k="${k}" data-id="${e(id)}" data-v="${isOpen(l) ? 1 : ''}">${isOpen(l) ? 'Mark as done' : 'Open again'}</button>`;
+function comments() {
+  const m = new Map(); for (const c of TP.comments) { const k = c.kind + '\n' + c.target; m.has(k) ? m.get(k).push(c) : m.set(k, [c]) }
+  const l = [...m.values()].sort((a, b) => isOpen(b) - isOpen(a) || Date.parse(b.at(-1).at) - Date.parse(a.at(-1).at)), n = l.filter(isOpen).length;
+  return `<section><div class="wrap"><div class="tool"><div><h1>Comments</h1><p>${n ? plural(n, 'open conversation') + '. Mark one as done when you have dealt with it.' : 'Nothing is waiting for an answer.'}</p></div>${cbtn('project', '', 'Comment on the project')}</div>
+  ${l.length ? `<div class="list">${l.map(x => { const { kind: k, target: id } = x[0]; return `<article class="card"><span class="tag ${isOpen(x) ? 'miss' : 'met'}">${isOpen(x) ? 'Open' : 'Done'}</span><h3>${e(about(k, id))}</h3><div class="thread">${said(x)}</div><div class="row"><button data-act="talk" data-k="${k}" data-id="${e(id)}">Reply</button>${doneBtn(k, id, x)}${k === 'phase' ? `<a href="#${e(id)}">Go to it</a>` : T[k] ? `<button class="text" data-act="tool" data-k="${k}">Go to it</button>` : ''}</div></article>` }).join('')}</div>` : '<div class="empty"><h3>No comments yet</h3><p>Use the Comment button on any card, phase or the project itself.</p></div>'}</div></section>` }
+let talking = null;
+const talkBox = () => { const { k, id } = talking, l = thread(k, id); return `${said(l) || '<p class="soft">No comments yet.</p>'}${l.length ? `<div>${doneBtn(k, id, l)}</div>` : ''}` };
+const readers = () => TP.personal ? (TP.ro ? e(TP.tname) : TP.instructor ? 'You and ' + e(TP.instructor) : 'Only you') : `The whole team${TP.instructor ? ' and ' + (TP.ro ? 'you' : e(TP.instructor)) : ''}`;
+function talk(k, id) {
+  show(`<div class="stackd"><h2 id="dt">${e(about(k, id))}</h2><div id="thread" class="thread"></div><form id="say"><label for="a-body">Add a comment<small>${readers()} can see it.</small><textarea id="a-body" name="body" maxlength="4000" required autofocus></textarea></label>${err}<div class="row"><button class="go">Post comment</button><button type="button" class="push" data-act="close">Close</button></div></form></div>`);
+  talking = { k, id }; $('thread').innerHTML = talkBox() }
+
+/* ---------- Site admin and the instructor's class page ---------- */
+let adm = null, cls = null;
+const when = v => u.nice(iso(new Date(v)));
+async function loadAdmin() {
+  const mine = adm = { data: adm?.data, err: '' };
+  try { const d = await C.overview(); if (adm === mine) mine.data = d } catch (x) { mine.err = C.friendly(x) }
+  if (adm === mine && route() === 'admin') draw() }
+function adminView() {
+  if (!adm) loadAdmin(); const d = adm.data, rows = (h, l) => `<div class="scroll"><table><thead><tr>${h.map(x => `<th scope="col">${x}</th>`).join('')}</tr></thead><tbody>${l.join('')}</tbody></table></div>`;
+  const mail = a => e(a.email) + (a.confirmed ? '' : ' <span class="gap">(not confirmed)</span>'), asks = d ? d.accounts.filter(a => a.asked) : [];
+  return `<section class="admin"><div class="wrap"><div class="tool"><div><h1>Site admin</h1><p>Accounts, teams, classes and instructor approval are shared with Design Challenge Studio. Teams’ projects are not shown here.</p></div><button id="aload" data-act="aload">Refresh</button></div>
+  ${adm.err ? `<p class="gap" role="alert">${e(adm.err)}</p>` : ''}${!d ? (adm.err ? '' : '<p>Loading…</p>') : `
+  <h2>Instructor requests</h2>${asks.length ? `<div class="list">${asks.map(a => `<div class="card"><h3>${e(a.name)}</h3><p>${mail(a)}</p><p class="soft">Anyone can type any name. Approve only an address you recognize.</p><div class="row"><button class="go" data-act="iset" data-id="${e(a.id)}" data-v="1">Approve</button><button data-act="iset" data-id="${e(a.id)}">Decline</button></div></div>`).join('')}</div>` : '<p>Nobody is waiting.</p>'}
+  <h2>Accounts (${d.accounts.length})</h2>${rows(['Name', 'Email', 'Role', 'Joined', 'Instructor access'], d.accounts.map(a => `<tr><th scope="row">${e(a.name)}</th><td>${mail(a)}</td><td>${[a.developer && 'Developer', a.instructor && 'Instructor', +a.leads && 'Team leader', +a.teams > +a.leads && 'Member'].filter(Boolean).join(', ') || 'No team yet'}</td><td>${when(a.created)}</td><td>${a.instructor ? `<button class="text" data-act="iset" data-id="${e(a.id)}" data-sure="Remove? Their classes will pause.">Remove</button>` : `<button class="text" data-act="iset" data-id="${e(a.id)}" data-v="1" data-sure="Make them an instructor?">Make instructor</button>`}</td></tr>`))}
+  <h2>Classes (${d.classes.length})</h2>${d.classes.length ? rows(['Class', 'Instructor', 'Teams', 'Status'], d.classes.map(k => `<tr><th scope="row">${e(k.name)}</th><td>${e(k.instructor)}</td><td>${k.teams}</td><td>${k.active ? 'Active' : 'Paused'}</td></tr>`)) : '<p>No classes yet.</p>'}
+  <h2>Teams (${d.teams.length})</h2>${d.teams.length ? rows(['Team', 'Team leader', 'People', 'Class'], d.teams.map(t => `<tr><th scope="row">${e(t.name)}</th><td>${e(t.leader) || 'Nobody'}</td><td>${t.members}</td><td>${e(t.class) || 'None'}</td></tr>`)) : '<p>No teams yet.</p>'}`}</div></section>` }
+async function loadClass(id) {
+  const mine = cls = { id, rows: cls?.id === id ? cls.rows : null, err: '' };
+  try { await C.loadTeams(); const rows = (await C.classData(id)).map(r => ({ ...r, p: clean(r.raw) })); if (cls === mine) mine.rows = rows } catch (x) { mine.err = C.friendly(x) }
+  if (cls === mine && route() === 'class') draw() }
+function classView(id) {
+  const k = find(C.S.classes, id); if (cls?.id !== id) loadClass(id);
+  const row = (t, r) => `<tr><th scope="row">${e(t.name)}<br><small>${r ? r.counts.map(c => e(c[0]) + ' ' + c[1]).join(', ') : e(t.members.map(m => m.name).join(', '))}</small></th>
+    ${r ? `<td><button data-act="topen" data-id="${e(r.id)}">Open ${e(r.p.name)}</button></td>${PH.map(h => { const d = done(h, r.p), n = d.filter(Boolean).length; return `<td><span class="dots">${d.map((_, i) => `<u class="${i < n ? 'on' : ''}"></u>`).join('')}</span><small>${n} of ${d.length}</small></td>` }).join('')}<td>${r.last ? when(r.last) : 'No cards yet'}</td><td>${r.open || 'None'}</td>` : `<td colspan="${PH.length + 3}">${cls.rows ? 'No industrial design project yet' : 'Loading…'}</td>`}
+    <td><button class="text" data-act="kout" data-id="${e(t.id)}">Remove</button></td></tr>`;
+  return `<section><div class="wrap"><div class="tool"><div><h1>${e(k.name)}</h1><p>${plural(k.teams.length, 'team')}. You can read their work and comment on it, but not change it. This is the same class as in Design Challenge Studio.</p></div><button id="kload" data-act="kload" data-id="${e(id)}">Refresh</button></div>
+  <div class="team"><p>Give teams this class code: <b>${e(k.code)}</b></p><p class="soft">Each team’s leader enters it under Projects, Team settings. A student working alone enters it under Projects, Settings. Don’t confuse it with a team’s own join code.</p><div class="row"><button data-act="kcopy" data-id="${e(id)}">Copy instructions for teams</button><button data-act="kcode" data-id="${e(id)}">Make a new code</button><button class="text push" data-act="kdel" data-id="${e(id)}">Delete class</button></div></div>
+  ${cls.err ? `<p class="gap" role="alert" style="margin-top:18px">${e(cls.err)}</p>` : ''}
+  ${k.teams.length ? `<div class="scroll" style="margin-top:22px"><table class="class"><thead><tr><th scope="col">Team</th><th scope="col">Project</th>${PH.map(h => `<th scope="col">${h.t}</th>`).join('')}<th scope="col">Last change</th><th scope="col">Open comments</th><th scope="col">Class</th></tr></thead><tbody>${k.teams.map(t => { const l = (cls.rows || []).filter(r => r.tid === t.id); return l.length ? l.map(r => row(t, r)).join('') : row(t) }).join('')}</tbody></table></div><p class="soft" style="margin-top:14px">Phase columns count finished checklist steps. The number after each name is how many cards that person added. It says nothing about quality, or work done outside the app.</p>` : '<div class="empty" style="margin-top:22px"><h3>No teams yet</h3><p>Teams appear here when their leader enters the class code.</p></div>'}</div></section>` }
+
+/* ---------- Accounts and teams (only when config.js is filled in) ---------- */
+const LAST = 'industrial-design-last', SYNC = { saved: 'Saved', saving: 'Saving…', offline: 'Not saved yet. Trying again…' };
+let greet = false, clash = [];
+const err = '<p id="ferr" class="gap" role="alert" hidden></p>', mate = () => TP?.personal ? 'Another of your devices' : 'A teammate';
+function syncText() { $('sync').textContent = TP && !TP.ro ? SYNC[C.S.status] : ''; $('sync').className = TP && C.S.status === 'offline' ? 'gap' : '' }
+function remember(id) { try { localStorage.setItem(LAST, id) } catch { } }
+function drop() { TP = null; tundo = []; clash = []; remember('') }
+function leaveTeam() { if (TP) { C.close(); drop() } }
+async function openTeam(id, stay) { tundo = []; clash = []; tabs = {}; TP = null; const ok = await C.open(id); rebuild(); if (ok) remember(id); if (!stay && location.hash !== '#overview') location.hash = 'overview'; draw() }
+// Runs a server action: locks the buttons, and shows any problem in place.
+async function act(el, fn) {
+  const bs = [...el.querySelectorAll('button')], out = dlg.open ? dlg.querySelector('#ferr,#perr') : null; if (out) out.hidden = true; bs.forEach(b => b.disabled = true);
+  try { await fn(el) } catch (x) { const m = C.friendly(x); if (out?.isConnected) { out.textContent = m; out.hidden = false; out.scrollIntoView({ block: 'nearest' }) } else toast(m) }
+  finally { bs.forEach(b => b.disabled = false) } }
+const inDlg = (b, fn) => act(b.closest('.stackd') || b, fn), val = (f, n) => f.elements[n].value.trim();
+const sure = (b, q) => { if (b.dataset.ok) return true; b.dataset.ok = 1; b.textContent = q; return false };   // a second click confirms
+const inp = (n, l, ty, x = '') => { const f = `<label for="a-${n}">${l}<input id="a-${n}" name="${n}" type="${ty}" required ${x}${ty === 'password' ? ' autocapitalize="off" autocorrect="off" spellcheck="false"' : ''}></label>`; return ty === 'password' ? `<div class="inline pw">${f}<button type="button" data-act="showpw" data-n="${n}" aria-label="Show ${l.replace(/ <.*/, '').toLowerCase()}" aria-pressed="false">Show</button></div>` : f };
+function showPw(b, on) { $('a-' + b.dataset.n).type = on ? 'text' : 'password'; b.textContent = on ? 'Hide' : 'Show'; b.setAttribute('aria-pressed', on) }
+const say = (t, m) => show(`<div class="stackd"><h2 id="dt">${t}</h2><p>${m}</p><div class="row"><button data-act="close">Close</button></div></div>`);
+function authDialog(m = 'in') {
+  const up = m === 'up', fg = m === 'forgot';
+  show(`<form id="${fg ? 'forgot' : up ? 'signup' : 'signin'}"><h2 id="dt">${fg ? 'Reset your password' : up ? 'Create an account' : 'Sign in'}</h2>${fg ? '' : '<p class="soft">Accounts and teams are shared with Design Challenge Studio. If you have an account there, use it here.</p>'}
+  ${up ? '<p class="soft">Teammates see your name and what you add, but not your email. The person who runs this site can see your email. Don’t put names or private details of the people you study in the app.</p>' + inp('name', 'Your name', 'text', 'maxlength="60" autocomplete="name"') : ''}
+  ${inp('email', 'Email', 'email', 'autocomplete="email"')}${fg ? '' : inp('pw', up ? 'Password <small>At least 8 characters</small>' : 'Password', 'password', up ? 'minlength="8" autocomplete="new-password"' : 'autocomplete="current-password"')}
+  ${err}<div class="row"><button class="go">${fg ? 'Send a reset link' : up ? 'Create account' : 'Sign in'}</button><button type="button" data-act="close">Cancel</button></div>
+  <div class="row">${up || fg ? '<button type="button" class="text" data-act="authgo" data-m="in">I have an account</button>' : '<button type="button" class="text" data-act="authgo" data-m="up">Create an account</button><button type="button" class="text" data-act="authgo" data-m="forgot">Forgot your password?</button>'}</div></form>`) }
+function account() {
+  if (!C.S.user) return authDialog(); const r = C.S.role;
+  show(`<div class="stackd"><h2 id="dt">Your account</h2><p class="soft">Signed in as ${e(C.S.user.email)}, here and in Design Challenge Studio on this browser. On a shared computer, sign out when you finish.</p><form id="rename" class="inline"><label for="a-name">Your name<input id="a-name" name="name" maxlength="60" required value="${e(C.S.name)}"></label><button>Save name</button></form>${r.developer || r.instructor ? `<p>Your role: <b>${[r.developer && 'Developer', r.instructor && 'Instructor'].filter(Boolean).join(' and ')}</b></p>` : ''}${err}<div class="row"><button data-act="chpw">Change password</button><button id="so" data-act="signout">Sign out</button><button class="push" data-act="close">Close</button></div></div>`) }
+
+const teamsNow = () => C?.S.user ? C.S.teams : [], shared = (t, n) => t?.projects.find(x => !x.deleted && x.name === n), alive = t => t ? t.projects.filter(p => !p.deleted) : [];
+const onlineRow = (p, i, j) => `<div class="proj"><b>${e(p.name)}${TP?.id === p.id ? ' <small>(open)</small>' : ''}</b>${TP?.id === p.id ? `<button id="td-${i}-${j}" data-act="pedit" data-id="${e(p.id)}">Rename</button>` : `<button id="to-${i}-${j}" data-act="topen" data-id="${e(p.id)}">Open</button>`}<button id="tx-${i}-${j}" class="text" data-act="tdel" data-id="${e(p.id)}">Delete</button></div>`;
+const codeIn = (id, l, note, ph) => `<label for="a-${id}">${l}${note ? `<small>${note}</small>` : ''}<input id="a-${id}" name="${id}" maxlength="20" required autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" placeholder="${ph}"></label>`;
+function teamsHtml() {
+  if (!C) return '';
+  if (!C.S.user) return '<div class="team"><h3>Work online</h3><p>Sign in to save projects in your account, open them on any computer and share them with a team.</p><div class="row"><button class="go" data-act="acct">Sign in</button></div></div>';
+  const { role: r, classes, waiting, space: s, teams } = C.S, mine = alive(s);
+  return (r.developer ? `<div class="team"><div class="row"><h3>Site admin</h3><button id="ag" class="push" data-act="admin">Open${waiting ? `, ${plural(waiting, 'request')} waiting` : ''}</button></div></div>` : '')
+  + (classes.length ? `<div class="team"><h3>Classes you teach</h3><div>${classes.map((k, i) => `<div class="proj"><b>${e(k.name)} <small>${plural(k.teams.length, 'team')}</small></b><button id="kg-${i}" data-act="kopen" data-id="${e(k.id)}">Open class</button></div>`).join('')}</div></div>` : '')
+  + `<div class="team" id="mine"><div class="row"><h3>Your online projects</h3><button id="ms" class="text push" data-act="mset">Settings</button></div><p class="soft">Saved in your account, so you can sign in on any computer and carry on. ${s?.instructor ? e(s.instructor) + ' can read them and comment.' : 'Only you can see them.'}</p>${mine.length ? `<div>${mine.map((p, j) => onlineRow(p, 'm', j)).join('')}</div>` : ''}<div class="row"><button id="mnew" class="go" data-act="mnew">Start an online project</button></div></div>`
+  + teams.map((t, i) => `<div class="team"><div class="row"><h3>${e(t.name)}</h3><button id="ts-${i}" class="text push" data-act="tset" data-id="${e(t.id)}">Team settings</button></div><p class="soft">${e(t.members.map(m => m.name).join(', '))}</p><div>${alive(t).map((p, j) => onlineRow(p, i, j)).join('') || '<p>No projects yet.</p>'}</div><div class="row"><button id="tn-${i}" class="go" data-act="tnew" data-id="${e(t.id)}">Start a team project</button><span>Join code: <b>${e(t.code)}</b></span></div></div>`).join('')
+  + `<form id="tjoin" class="inline">${codeIn('code', 'Join a team', '', 'Join code from a teammate')}<button>Join</button></form><form id="tcreate" class="inline"><label for="a-tname">Create a team<input id="a-tname" name="tname" maxlength="80" required autocomplete="off" placeholder="Team name"></label><button>Create</button></form><details style="margin:0"><summary>${r.instructor ? 'Create a class' : 'Are you an instructor?'}</summary>${r.instructor ? '<form id="kcreate" class="inline" style="padding-bottom:14px"><label for="a-kname">Create a class<small>You get a class code. Teams that enter it let you read their work and comment.</small><input id="a-kname" name="kname" maxlength="80" required autocomplete="off" placeholder="Class name"></label><button>Create class</button></form>' : r.asked_at ? '<p style="padding-bottom:14px">Your request is waiting for approval. Open this menu again later to check.</p>' : '<p>Instructors create classes, read their teams’ work and comment on it. The site’s developer approves each one, and will see your name and email.</p><div style="padding:10px 0 14px"><button id="iask" data-act="iask">Ask for instructor access</button></div>'}</details>` }
+function teamSettings(id) {
+  const t = C.team(id); if (!t) return projects(); const gone = t.projects.filter(p => p.deleted), solo = t.personal, all = solo ? 'in your online projects' : 'the team records';
+  const end = `<h3>Class</h3>${t.classId ? `<p>${solo ? 'You are' : 'This team is'} in <b>${e(t.className)}</b>. ${t.paused ? 'The class is paused, so its instructor can’t see your work now.' : `${e(t.instructor)} can read everything ${all}, here and in Design Challenge Studio, and comment on it.`}</p>${t.owner ? `<div><button data-act="kleave" data-id="${e(id)}">Leave the class</button></div>` : ''}` : t.owner ? `<form id="kjoin" class="inline" data-id="${e(id)}">${codeIn('kcode', 'Join a class', `Your instructor will be able to read everything ${all}, here and in Design Challenge Studio, and comment on it.`, 'Class code from your instructor')}<button>Join class</button></form>` : '<p class="soft">Not in a class. The team’s leader can enter a class code here.</p>'}
+  ${gone.length ? `<h3>Deleted projects</h3><div>${gone.map(p => `<div class="proj"><b>${e(p.name)}</b><button data-act="trest" data-t="${e(id)}" data-id="${e(p.id)}">Restore</button></div>`).join('')}</div>` : ''}${err}<div class="row"><button data-act="projects">Back to projects</button><button class="push" data-act="close">Close</button></div></div>`;
+  if (solo) return show(`<div class="stackd"><h2 id="dt">Your online projects</h2><p class="soft">Working on your own in a class? Enter the class code here. If you are on a team, enter it in the team’s settings instead.</p>${end}`);
+  show(`<div class="stackd"><h2 id="dt">${e(t.name)}</h2><p>Give teammates this join code: <b>${e(t.code)}</b></p><p class="soft">Anyone with an account and this code can join and see everything the team has. ${t.owner ? 'Make a new code if it gets out.' : ''}</p>
+  <div class="row"><button data-act="tcopy" data-id="${e(id)}">Copy an invitation</button>${t.owner ? `<button data-act="tcode" data-id="${e(id)}">Make a new code</button>` : ''}</div>
+  <h3>Members</h3><div>${t.members.map(m => `<div class="proj"><b>${e(m.name)}${m.role === 'owner' ? ' <small>(team leader)</small>' : ''}</b>${m.id === C.S.user.id ? `<button class="text" data-act="tkick" data-sure="Leave this team?" data-id="${e(id)}" data-m="${e(m.id)}">Leave</button>` : t.owner ? `<button class="text" data-act="tlead" data-id="${e(id)}" data-m="${e(m.id)}">Make leader</button><button class="text" data-act="tkick" data-sure="Remove them?" data-id="${e(id)}" data-m="${e(m.id)}">Remove</button>` : ''}</div>`).join('')}</div>${end}`) }
+// Asks which team a project belongs to, or whether it is just yours.
+function where(title, note, go, data, device) {
+  const row = (n, t, i) => `<div class="proj"><b>${n}</b><button id="wh-${i}" data-act="${go}" ${data} data-t="${e(t)}">Choose</button></div>`;
+  show(`<div class="stackd"><h2 id="dt">${title}</h2><p class="soft">${note}</p><div>${C.S.teams.map((t, i) => row(e(t.name), t.id, i)).join('')}${row('Just me, saved in my account', '', 'me')}${device ? row('Only in this browser', 'device', 'device') : ''}</div>${err}<div class="row"><button class="push" data-act="close">Cancel</button></div></div>`) }
+// Copies a project online. Its pictures are uploaded first, because the cards point to them.
+async function toTeam(tid, p) {
+  const ids = [...used({ projects: [p] })].filter(id => PIC.has(id)); if (ids.length > 100) throw new Error(`This project has ${ids.length} pictures, and an online project holds 100.`);
+  const id = await C.create(tid, { name: p.name.slice(0, 200), chosen: p.chosen, why: p.why, sample: p.sample }, async put => {
+    const to = {}; for (const x of ids) to[x] = await put(await fit(PIC.get(x)));
+    return [...LISTS.flatMap(k => p[k].map(x => { const d = dataOf(k, x); if (d.pic && !drawn(d.pic)) d.pic = to[d.pic] || ''; return { kind: k, id: x.id, data: d } })), ...MAPS.flatMap(k => Object.keys(p[k]).filter(i => p[k][i] !== '').map(i => ({ kind: k, id: i, data: { v: p[k][i] } })))] });
+  await openTeam(id) }
+// Opens the copy that was already started, if there is one, so a team never ends up with two.
+async function startOnline(tid, c) {
+  await C.loadTeams(); const on = shared(tid ? C.team(tid) : C.S.space, c[1]), here = !tid && !on && db.projects.find(x => x.name === c[1]);
+  if (on) await openTeam(on.id); else if (here) { leaveTeam(); db.cur = here.id; tabs = {}; save(); draw() } else await toTeam(tid || await C.mySpace(), clean({ name: c[1], brief: c[3], given: true }));
+  if (dlg.open) dlg.close(); goHome(); toast(on ? (tid ? 'Your team already started this one, so here it is.' : 'You already started this one, so here it is.') : here ? 'You began this one in this browser, so here it is.' : tid ? 'Started. Your team can open it now.' : 'Started. It is saved in your account.') }
+
+/* Two people saved the same thing at the same moment: nothing typed is thrown away without asking. */
+const getAt = s => { const [a, b] = s.split('.'), p = cur(); return b ? p[a][b] ?? '' : p[a] }, setAt = (p, s, v) => { const [a, b] = s.split('.'); if (b) p[a][b] = v; else p[a] = v };
+const same = (a, b) => { const n = s => String(s ?? '').replace(/\r\n?/g, '\n').replace(/^\n/, ''); return n(a) === n(b) };
+function textClash(set, mine, who) {
+  const f = T.brief.form.find(x => 'brief.' + x[0] === set);
+  show(`<form id="mine" data-set-to="${e(set)}"><h2 id="dt">${f ? f[1] : set === 'why' ? 'Why did you choose it?' : 'Two versions'}</h2><p>${e(who)} changed this while you were writing. Choose what to keep, or combine the two.</p><div><b>Their version</b><p class="soft" style="white-space:pre-wrap">${e(getAt(set)) || '(empty)'}</p></div><label for="a-mine">Your version<textarea id="a-mine" name="mine" maxlength="4000" rows="6">${e(mine)}</textarea></label><div class="row"><button class="go">Use my version</button><button type="button" data-act="close">Keep theirs</button></div></form>`) }
+function nextClash() {
+  if (dlg.open || !clash.length || !TP) return; const c = clash.shift();
+  if (c.kind === 'brief') return textClash('brief.' + c.id, c.data.v, c.who);
+  if (MAPS.includes(c.kind)) { toast(c.who + ' changed that first, so that one was kept.'); return nextClash() }
+  openForm({ k: c.kind, id: c.id }, c.data, c.deleted ? mate() + ' deleted this card before your change was saved. Save to bring it back with your version, or cancel.' : c.who + ' changed this card just before you did. This is your version. Save it to replace the other one, or cancel to keep the other one.') }
+// A teammate's change redraws the page, unless you are in the middle of typing on it.
+const typing = () => { const a = document.activeElement; return $('main').contains(a) && (a.tagName === 'SELECT' || a.type !== 'checkbox' && 'defaultValue' in a && a.value !== a.defaultValue) };
+function remote() { rebuild(); if (dlg.open && $('thread') && TP && talking) $('thread').innerHTML = talkBox(); if (typing()) later = true; else draw() }
+// The short wait lets a click that ended the typing land before the page is redrawn.
+document.addEventListener('focusout', () => setTimeout(() => { if (later && !typing()) draw() }, 250));
+
+const SUBMIT = {
+  async signin(f) { greet = true; await C.signIn(val(f, 'email'), f.elements.pw.value); dlg.close() },
+  async signup(f) { const m = val(f, 'email'); greet = true; if (await C.signUp(val(f, 'name'), m, f.elements.pw.value)) dlg.close(); else say('Check your email', `We sent a link to ${e(m)}. Open it to finish, then sign in here.`) },
+  async forgot(f) { await C.forgot(val(f, 'email')); say('Check your email', 'If there is an account with that address, a reset link is on its way.') },
+  async newpw(f) { await C.setPassword(f.elements.pw.value); dlg.close(); toast('Password changed') },
+  async chpass(f) { await C.changePassword(f.elements.now.value, f.elements.pw.value); dlg.close(); toast('Password changed') },
+  async rename(f) { await C.rename(val(f, 'name')); dlg.close(); rebuild(); draw(); toast('Name saved') },
+  async tjoin(f) { await C.joinTeam(val(f, 'code')); projects(true); toast('You joined the team') },
+  async tcreate(f) { teamSettings(await C.createTeam(val(f, 'tname'))) },
+  async kcreate(f) { const id = await C.createClass(val(f, 'kname')); dlg.close(); location.hash = 'class/' + id },
+  async kjoin(f) { const id = f.dataset.id; await C.joinClass(id, val(f, 'kcode')); rebuild(); draw(); teamSettings(id); toast('You joined the class') },
+  async say(f) { await C.comment(talking.k, talking.id, val(f, 'body')); f.reset(); $('thread').lastElementChild?.scrollIntoView({ block: 'nearest' }) },
+  async mine(f) { const v = f.elements.mine.value; dlg.close(); change(p => setAt(p, f.dataset.setTo, v)) } };
+const TEAM_ACT = {
+  chpw() { show(`<form id="chpass"><h2 id="dt">Change password</h2>${inp('now', 'Current password', 'password', 'autocomplete="current-password"')}${inp('pw', 'New password <small>At least 8 characters. Don’t reuse one from another site.</small>', 'password', 'minlength="8" autocomplete="new-password"')}${err}<div class="row"><button class="go">Change password</button><button type="button" data-act="acct">Cancel</button></div></form>`) },
+  admin() { dlg.close(); if (route() === 'admin') loadAdmin(); else location.hash = 'admin' }, aload(d, b) { b.disabled = true; loadAdmin() },
+  iask: (d, b) => inDlg(b, async () => { await C.askInstructor(); projects(true); toast('Request sent') }),
+  iset: (d, b) => (!d.sure || sure(b, d.sure)) && inDlg(b, async () => { await C.setInstructor(d.id, !!d.v); await loadAdmin(); toast('Saved') }),
+  tlead: (d, b) => sure(b, 'Hand over? You become a member.') && inDlg(b, async () => { await C.makeLeader(d.id, d.m); teamSettings(d.id); toast('The team has a new leader') }),
+  talk: d => talk(d.k, d.id), cdone: (d, b) => inDlg(b, () => C.markDone(d.k, d.id, !!d.v)), cdrop: (d, b) => sure(b, 'Delete it?') && inDlg(b, () => C.dropComment(d.id)),
+  kopen(d) { dlg.close(); location.hash = 'class/' + d.id }, kload(d, b) { b.disabled = true; loadClass(d.id) },
+  kcode: (d, b) => sure(b, 'Stop the old code working?') && inDlg(b, async () => { await C.resetClassCode(d.id); draw(); toast('The old code no longer works. Teams already in the class stay.') }),
+  kdel: (d, b) => sure(b, 'Delete this class in both apps? Teams keep their work.') && inDlg(b, async () => { await C.deleteClass(d.id); rebuild(); location.hash = 'overview'; draw(); toast('Class deleted') }),
+  kout: (d, b) => sure(b, 'Remove this team?') && inDlg(b, async () => { await C.leaveClass(d.id); rebuild(); draw(); toast('Removed. The team keeps its work.') }),
+  kleave: (d, b) => sure(b, 'Leave? Your instructor will lose access.') && inDlg(b, async () => { await C.leaveClass(d.id); rebuild(); draw(); teamSettings(d.id) }),
+  kcopy(d) { const k = find(C.S.classes, d.id); copy(`Add your team to "${k.name}" in Industrial Design Studio.\n1. Open ${location.origin + location.pathname} and sign in. A Design Challenge Studio account works here too.\n2. One person creates a team and shares its join code with teammates. If you already have a team, use it.\n3. That person clicks Projects at the top left, then Team settings, and enters this class code under Join a class: ${k.code}\nWorking alone? Skip steps 2 and 3. Click Projects at the top left, then Settings beside Your online projects, and enter the class code there.\nYour instructor will be able to read everything the team records and comment on it.`) },
+  showpw: (d, b) => showPw(b, b.textContent === 'Show'), acct: account, authgo: d => authDialog(d.m), signout: (d, b) => inDlg(b, async () => { await C.signOut(); dlg.close() }),
+  topen: (d, b) => inDlg(b, async () => { await openTeam(d.id); dlg.close(); scrollTo(0, 0) }),
+  tnew: d => openForm({ tid: d.id }), mnew: (d, b) => inDlg(b, async () => openForm({ tid: await C.mySpace() })), mset: (d, b) => inDlg(b, async () => teamSettings(await C.mySpace())), tset: d => teamSettings(d.id),
+  tdel: (d, b) => sure(b, b.closest('#mine') ? 'Delete it?' : 'Delete for the whole team?') && inDlg(b, async () => { await C.setDeleted(d.id, true); if (TP?.id === d.id) { drop(); draw() } projects(true); toast('Deleted. You can restore it in the settings there.') }),
+  trest: (d, b) => inDlg(b, async () => { await C.setDeleted(d.id, false); teamSettings(d.t); toast('Restored') }),
+  tcode: (d, b) => sure(b, 'Stop the old code working?') && inDlg(b, async () => { await C.resetCode(d.id); teamSettings(d.id); toast('The old code no longer works') }),
+  tkick: (d, b) => sure(b, d.sure) && inDlg(b, async () => { await C.removeMember(d.id, d.m); if (TP?.tid === d.id && d.m === C.S.user.id) drop(); else rebuild(); draw(); teamSettings(d.id) }),
+  tcopy(d) { const t = C.team(d.id); copy(`Join our team "${t.name}" in Industrial Design Studio.\n1. Open ${location.origin + location.pathname}\n2. Create an account or sign in.\n3. Click Projects at the top left, then enter this join code: ${t.code}`) },
+  copyto(d) { where(`Copy “${e(find(db.projects, d.id).name)}” online`, 'The copy in this browser stays as it is and will not update. In the online copy, every entry is shown as added by you, and votes start again. Pictures are included.', 'copygo', `data-id="${e(d.id)}"`) },
+  copygo: (d, b) => inDlg(b, async () => { await toTeam(d.t || await C.mySpace(), find(db.projects, d.id)); dlg.close(); toast(d.t ? 'Copied. Your team can open it now.' : 'Copied. Sign in on any computer to open it.') }),
+  chalgo: (d, b) => inDlg(b, () => startOnline(d.t, CHALLENGES.find(x => x[0] === d.w))),
+  newgo: (d, b) => d.t === 'device' ? openForm({}) : inDlg(b, async () => openForm({ tid: d.t || await C.mySpace() })) };
+async function connect() {
+  const c = window.ID_CONFIG; if (window.claude || !c?.url || !c.key || !window.makeCloud) return;
+  let role = ''; try { role = JSON.parse(atob(c.key.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).role } catch { }
+  if (/^sb_secret_/.test(c.key) || role === 'service_role') { $('warn').firstElementChild.textContent = 'Accounts are off: config.js contains a secret key. Replace it with the publishable key, and make a new secret key in Supabase, because this one may have been seen.'; $('warn').hidden = false; return }
+  if (!window.supabase) await new Promise((ok, no) => { const s = document.createElement('script'); s.src = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/dist/umd/supabase.js'; s.integrity = 'sha384-52qrr4g2otI6DO3GY9aVkrMvpcIQmZsUFXzMF3SqV/x7cWDxfdXmNBaNj1lio1MV'; s.crossOrigin = 'anonymous'; s.onload = ok; s.onerror = () => no(new Error('Sign-in could not load')); document.head.append(s) });
+  C = window.makeCloud(window.supabase.createClient(c.url, c.key), {
+    changed: remote, status: syncText, error: m => toast(m), conflict(x) { clash.push(x); nextClash() },
+    picture(id) { for (const b of document.querySelectorAll(`[data-pic="${id}"]`)) b.outerHTML = picture(id, b.dataset.alt) },
+    gone() { drop(); if (dlg.open) dlg.close(); draw(); toast('That project was deleted, or is no longer shared with you.') },
+    recovery() { show(`<form id="newpw"><h2 id="dt">Choose a new password</h2>${inp('pw', 'New password <small>At least 8 characters</small>', 'password', 'minlength="8" autocomplete="new-password"')}${err}<div class="row"><button class="go">Save password</button></div></form>`) },
+    async session() {
+      if (!C.S.user) { TP = null; cls = adm = null; tundo = []; clash = []; return draw() }
+      let last = null; try { last = localStorage.getItem(LAST) } catch { } const hello = greet || last === null; greet = false;
+      if (last && C.S.every.some(t => t.projects.some(p => p.id === last && !p.deleted))) await openTeam(last, true).catch(x => toast(C.friendly(x)));
+      else { if (last === null) remember(''); draw(); if (hello && !['class', 'admin'].includes(route()) && !dlg.open) projects(true) } } });
+  draw() }
 
 /* ---------- Copy, download, toast ---------- */
 let canSave = !window.claude, downloads = null, tt;
@@ -252,7 +485,7 @@ if (window.claude?.use) window.claude.use('downloads').then(d => { if (d) { down
 const slug = p => p.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'project';
 async function saveFile(filename, data, type) { try { const b = new Blob([data], { type }); if (downloads) await downloads.save({ filename, data: b }); else { const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = filename; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000) } } catch { toast('The file was not saved. Please try again.') } }
 async function copy(text) { try { await navigator.clipboard.writeText(text); toast('Copied') } catch { toast('Copying was blocked. Select the text and copy it by hand.') } }
-function toast(m, un) { clearTimeout(tt); const t = $('toast'); t.replaceChildren(m); if (un) { const b = document.createElement('button'); b.textContent = 'Undo'; b.dataset.act = 'undo'; t.append(b) } t.hidden = false; (dlg.open ? dlg : document.body).append(t); tt = setTimeout(() => t.hidden = true, 6000) }
+function toast(m, un) { clearTimeout(tt); const t = $('toast'); t.replaceChildren(m); if (un) { const b = document.createElement('button'); b.textContent = 'Undo'; b.dataset.act = un === 1 ? 'undo' : un; t.append(b) } t.hidden = false; (dlg.open ? dlg : document.body).append(t); tt = setTimeout(() => t.hidden = true, 6000) }
 
 /* ---------- Word documents. A .docx file is a zip of XML parts, written here without a library. ---------- */
 const wx = s => e(String(s ?? '').replace(/\r\n?/g, '\n').replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]/g, ''));
@@ -267,7 +500,7 @@ function zip(files) {
   const all = [...out, ...dir, pack([0x06054b50, 4], [0, 2], [0, 2], [files.length, 2], [files.length, 2], [size, 4], [at, 4], [0, 2])], r = new Uint8Array(all.reduce((s, x) => s + x.length, 0)); let o = 0; for (const x of all) { r.set(x, o); o += x.length } return r }
 async function docx(phases, p) {
   const media = [], seen = new Map(), W0 = 10080;
-  const pic = async (id, alt, wide = 3.2) => { const s = picture(id, ''); if (!s) return ''; if (!seen.has(id)) { const m = drawn(id), j = await toJpeg(m ? 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(s) : PIC.get(id)); media.push(Uint8Array.from(atob(j.data.split(',')[1]), c => c.charCodeAt(0))); seen.set(id, { n: media.length, w: j.w, h: j.h }) }
+  const pic = async (id, alt, wide = 3.2) => { const s = picture(id, ''); if (!s) return ''; if (!seen.has(id)) { const src = drawn(id) ? 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(s) : await picData(id); if (!src) return wt('[Picture not available]'); const j = await toJpeg(src); media.push(Uint8Array.from(atob(j.data.split(',')[1]), c => c.charCodeAt(0))); seen.set(id, { n: media.length, w: j.w, h: j.h }) }
     const i = seen.get(id), k = Math.min(wide / i.w, 3 / i.h) * 914400, cx = Math.round(i.w * k), cy = Math.round(i.h * k), no = ++pn;
     return wp(`<w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${cx}" cy="${cy}"/><wp:docPr id="${no}" name="Picture ${no}" descr="${wx(alt)}"/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr id="${no}" name="Picture ${no}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="img${i.n}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>`) };
   let pn = 0;
@@ -306,17 +539,22 @@ const ACT = {
   del() { const f = form; dlg.close(); change(p => { p[f.k] = p[f.k].filter(x => x.id !== f.id) }); toast('Deleted', 1) },
   nopic() { $('f-pic').value = ''; $('prev').innerHTML = ''; $('nopic').hidden = true },
   zoom: d => show(`<div class="stackd">${picture(d.id, d.t)}<h2 id="dt" style="font-size:20px">${e(d.t)}</h2><div><button data-act="close" autofocus>Close</button></div></div>`, 1),
-  vote: d => change(p => { const x = find(p.ideas, d.id), m = me(); x.votes = x.votes.includes(m) ? x.votes.filter(v => v !== m) : [...x.votes, m] }),
+  vote: d => change(p => { const x = find(p.ideas, d.id), m = myKey(); if (!x) return; x.votes = x.votes.includes(m) ? x.votes.filter(v => v !== m) : [...x.votes, m] }),
   choose: d => change(p => { p.chosen = p.chosen === d.id ? '' : d.id }), prompt() { prompt++; draw() },
   mixnow(d) { mixNow = d.m; draw() }, mix: d => change(p => { const k = mixNow + '|' + d.id; p.combo[k] === d.o ? delete p.combo[k] : p.combo[k] = d.o }),
   tosketch() { const t = u.mix(cur(), mixNow).filter(x => x[1]).map(x => x[0].func + ': ' + x[1]).join('\n'); change(p => p.ideas.push(clean({ ideas: [{ title: 'Mix ' + mixNow, text: t, by: me(), kind: 'Thumbnail' }] }).ideas[0])); toast('Added. Now draw it.') },
-  undo() { if (!undo.length) return; adopt(JSON.parse(undo.pop())); save(); $('toast').hidden = true; draw() },
-  projects, pnew: () => openForm({}), pedit: d => openForm({ id: d.id }),
-  popen(d) { dlg.close(); db.cur = d.id; tabs = {}; save(); draw(); goHome() },
-  pdel(d) { dlg.close(); change(() => { db.projects = db.projects.filter(p => p.id !== d.id) }); toast('Project deleted', 1) },
-  psample() { const x = db.projects.find(p => p.sample); if (x) return ACT.popen({ id: x.id }); dlg.close(); change(() => addProject(clean(sample(day)))); goHome() },
-  chal(d) { const [, name, , brief] = CHALLENGES.find(x => x[0] === d.w), x = db.projects.find(p => p.name === name); if (x) return ACT.popen({ id: x.id }); change(() => addProject(clean({ name, brief, given: true }))); goHome(); toast('Started. Add your team under Projects.') },
-  psave: () => saveFile(slug(cur()) + '.json', backup(cur()), 'application/json'), pcopy: () => copy(backup(cur())), pimport: () => importText($('paste').value),
+  undo() { $('toast').hidden = true;
+    if (TP) { const d = tundo.pop(); if (!d) return; const now = snap(TP); if (d.some(x => now.get(x.k) !== x.after)) { draw(); return toast(mate() + ' has changed this since, so it was not undone.') } return send(d.map(x => ({ k: x.k, before: x.after, after: x.before }))) }
+    ACT.undol() },
+  undol() { if (!undo.length) return; adopt(JSON.parse(undo.pop())); save(); $('toast').hidden = true; draw() },
+  ...TEAM_ACT, projects: () => projects(), pnew: () => C?.S.user ? where('Start a blank project', 'Who is it for?', 'newgo', '', 1) : openForm({}), pedit: d => openForm({ id: d.id }),
+  popen(d) { dlg.close(); leaveTeam(); db.cur = d.id; tabs = {}; save(); draw(); goHome() },
+  pdel(d) { dlg.close(); undo.push(JSON.stringify(db)); db.projects = db.projects.filter(p => p.id !== d.id); save(); draw(); toast('Project deleted', 'undol') },
+  psample() { const x = db.projects.find(p => p.sample); if (x) return ACT.popen({ id: x.id }); dlg.close(); leaveTeam(); change(() => addProject(clean(sample(day)))); goHome() },
+  chal(d, b) { const c = CHALLENGES.find(x => x[0] === d.w), [, name, , brief] = c;
+    if (C?.S.user) return C.S.teams.length ? where(`Start “${name}”`, 'Who is it for? If your team has already started it, you will join that copy.', 'chalgo', `data-w="${d.w}"`) : act(b.closest('.card'), () => startOnline('', c));
+    const x = db.projects.find(p => p.name === name); if (x) return ACT.popen({ id: x.id }); change(() => addProject(clean({ name, brief, given: true }))); goHome(); toast('Started. Add your team under Projects.') },
+  psave: async () => saveFile(slug(cur()) + '.json', await backup(cur()), 'application/json'), pcopy: async () => copy(await backup(cur())), pimport: () => importText($('paste').value),
   copyr: () => copy($('rep').innerText),
   async word(d, b) { const p = cur(), h = PH.find(x => x.id === d.h); b.disabled = true; try { const f = await docx(h ? [h] : PH, p); await saveFile(slug(p) + '-' + (h ? h.id : 'project') + '.docx', f, 'application/vnd.openxmlformats-officedocument.wordprocessingml.document') } catch (x) { toast('The Word file could not be made. ' + x.message) } finally { b.disabled = false } } };
 document.addEventListener('click', ev => { const b = ev.target.closest('[data-act]'); if (b) ACT[b.dataset.act]?.(b.dataset, b) });
@@ -327,8 +565,11 @@ document.addEventListener('change', ev => { const t = ev.target, s = t.dataset;
   else if (s.cell) change(p => { t.value === '' ? delete p.scores[s.cell] : p.scores[s.cell] = +t.value });
   else if (s.tick) change(p => { t.checked ? p.ticks[s.tick] = 1 : delete p.ticks[s.tick] });
   // Redrawing here would swallow the click that ended the typing, so only the parts that depend on the text are refreshed.
-  else if (s.set) { change(p => { const [a, b] = s.set.split('.'); b ? p[a][b] = t.value : p[a] = t.value }, 1); const p = cur(), h = PH.find(x => x.id === route()); if (h) { const m = document.querySelector('.checks'); if (m) m.innerHTML = h.ck.map((c, j) => `<li>${tick(done(h, p)[j])}<span>${c[0]}</span></li>`).join('') } if (s.set.startsWith('axes')) document.querySelector('.map').outerHTML = map(p).slice(map(p).indexOf('<div class="map">')) } });
-addEventListener('hashchange', () => { if (dlg.open) dlg.close(); draw(); scrollTo(0, 0); $('nav-' + route())?.scrollIntoView({ block: 'nearest', inline: 'center' }); $('main').focus({ preventScroll: true }) });
+  else if (s.set) { const now = getAt(s.set); if (same(t.value, now)) return;
+    // A teammate changed this text after it was drawn here: ask, rather than replace their words.
+    if (TP && !same(now, t.defaultValue)) return textClash(s.set, t.value, mate());
+    change(p => setAt(p, s.set, t.value), 1); t.defaultValue = t.value; const p = cur(), h = PH.find(x => x.id === route()); if (h) { const m = document.querySelector('.checks'); if (m) m.innerHTML = h.ck.map((c, j) => `<li>${tick(done(h, p)[j])}<span>${c[0]}</span></li>`).join('') } if (s.set.startsWith('axes')) document.querySelector('.map').outerHTML = map(p).slice(map(p).indexOf('<div class="map">')) } });
+addEventListener('hashchange', () => { if (dlg.open) dlg.close(); if (route() === 'class') loadClass(location.hash.slice(7)); if (route() === 'admin') loadAdmin(); draw(); scrollTo(0, 0); $('nav-' + route())?.scrollIntoView({ block: 'nearest', inline: 'center' }); $('main').focus({ preventScroll: true }) });
 addEventListener('storage', async ev => { if (ev.key === KEY && ev.newValue) { try { const o = JSON.parse(ev.newValue); await loadPics(); if (adopt(o)) { undo = []; if (!dlg.open) draw() } } catch { } } });
 
 async function start(s) {
@@ -337,7 +578,8 @@ async function start(s) {
   if (!ok) ok = adopt(s?.db);
   if (!ok) { const p = clean(sample(day)); db = { cur: p.id, me: 'Imani', projects: [p] } }
   tabs = s?.tabs || {}; save(); draw(); $('nav-' + route())?.scrollIntoView({ block: 'nearest', inline: 'center' }); tidyPics();
-  if (s?.form) openForm(s.form, s.draft) }
+  if (s?.form) openForm(s.form, s.draft);
+  connect().catch(() => toast('Sign-in could not load. You can still work in this browser.')) }
 const hot = window.claude?.hot;
 hot?.snapshot?.(() => ({ db, tabs, form, draft: form && $('form') ? values() : null }));
 if (hot?.ready) hot.ready(start); else start(hot?.data);

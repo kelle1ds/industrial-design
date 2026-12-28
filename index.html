@@ -13,7 +13,7 @@
 <header>
   <div class="wrap bar">
     <button id="projects" data-act="projects">Projects</button>
-    <span class="push row"><button id="undo" class="text" data-act="undo">Undo</button><label id="mel">Working as <select id="me"></select></label></span>
+    <span class="push row"><span id="sync" role="status"></span><button id="undo" class="text" data-act="undo">Undo</button><label id="mel">Working as <select id="me"></select></label><button id="acct" data-act="acct" hidden>Sign in</button></span>
   </div>
   <nav aria-label="Phases"><div class="wrap scroll" id="nav"></div></nav>
   <div id="warn" hidden><div class="wrap">This browser is not saving your work. Open Projects and back it up before you close the page.</div></div>
@@ -22,6 +22,8 @@
 <dialog id="dlg" aria-labelledby="dt"></dialog>
 <div id="toast" role="status" hidden></div>
 <script src="content.js"></script>
+<script src="config.js"></script>
+<script src="cloud.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

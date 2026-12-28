@@ -2,7 +2,7 @@
 
 A web app that walks product design and industrial design students through a project in seven phases. It is a companion to Design Challenge Studio and works the same way, with tools for visual and physical work.
 
-**Status:** early prototype. Work is saved only in the browser it was entered in.
+**Status:** early prototype. It works without an account, saving in the browser. Signing in adds online projects and teams.
 
 ## Tools in each phase
 
@@ -18,21 +18,30 @@ A web app that walks product design and industrial design students through a pro
 
 Each phase also lists common tools, from markers and foam to Alias, Rhino, SolidWorks, Blender and KeyShot. The Toolbox page shows them all. The Case study page turns the entries into a portfolio draft.
 
-Pictures can be uploaded, taken with a phone or pasted. They are shrunk and kept in the browser. Backups and Word downloads include them.
+Pictures can be uploaded, taken with a phone or pasted. They are shrunk, then kept in the browser or, for online projects, in private storage. Backups and Word downloads include them.
 
 One worked example is included, a watering can. Its people, numbers and quotes are made up. Four starter briefs fill in the brief only.
 
 ## Run it
 
-Put the four files on any web server, or open `index.html` in a browser. There is nothing to install or build.
+Put the files on any web server, or open `index.html` in a browser. There is nothing to install or build.
 
 ## Files
 
 - `index.html`: the page
 - `style.css`: how it looks
 - `content.js`: phases, instructions, checklists, starter briefs, software list, references and the worked example. Edit this file to change what is taught.
-- `app.js`: drawing, saving, pictures and Word files
+- `app.js`: drawing, saving, pictures, Word files and the account screens
+- `cloud.js`: accounts, teams and syncing
+- `config.js`: which Supabase project to use
+- `supabase/001_studio.sql`: the database tables and access rules
+- `tests/`: automatic tests
 
-## Not included yet
+## Accounts and teams
 
-Accounts, shared team projects and an instructor view. Design Challenge Studio has these.
+- Online projects open on any computer. They can be personal or shared with a team.
+- Changes, votes and comments appear for teammates straight away.
+- Instructors create a class, read their teams' work, see progress and comment. They cannot change the work.
+- Accounts, teams and classes are shared with Design Challenge Studio.
+
+See `SETUP.md` to set this up.
