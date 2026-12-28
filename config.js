@@ -1,8 +1,7 @@
-// Accounts and teams. This is the same Supabase project as Design Challenge Studio, so one
-// account, one team and one class work in both apps. Empty both values to turn accounts off.
-// Use only the PUBLISHABLE key (sb_publishable_...). It is meant to be public.
-// Never put a secret key (sb_secret_... or service_role) or a password here.
+// Industrial Design Studio's own Supabase project. It is separate from Design Challenge Studio's.
+// The publishable key (sb_publishable_...) is meant to be public.
+// Never put a secret key (sb_secret_... or service_role) here.
 window.ID_CONFIG = {
-  url: 'https://szelwkrfpejwcfjcwjxr.supabase.co',
-  key: 'sb_publishable_jLayS8X4SY9Z-XFLLfNJtg_R0P32j8E'
+  url: 'https://wzqlqhdsfzqmkdkzonnp.supabase.co',
+  key: 'sb_publishable_OnGzqbdZoSOEh4hEQns5Rw_7vKuDlQu',
 };

@@ -8,7 +8,7 @@ window.makeCloud = (sb, ui) => {
   const META = ['name', 'chosen', 'why', 'sample'];
   const MAPS = ['brief', 'axes', 'scores', 'combo', 'ticks'];   // kinds that hold one value each
   const NOROLE = { developer: false, instructor: false, asked_at: null };
-  const S = { user: null, name: '', role: NOROLE, waiting: 0, names: new Map(), teams: [], space: null, classes: [], every: [], status: 'saved' };
+  const S = { user: null, name: '', me: {}, role: NOROLE, waiting: 0, names: new Map(), teams: [], space: null, classes: [], every: [], status: 'saved' };
   let P = null;          // the open project: { pid, tid, meta, rows, votes, live, stale, tick, ch }
   let jobs = [], running = false, fails = 0, timer = 0, clashes = new Map(), fetching = null, opening = 0;
 
@@ -34,17 +34,18 @@ window.makeCloud = (sb, ui) => {
       ok(sb.from('classes').select('id,name,join_code,instructor_id,active,created_at').order('created_at')),
       ok(sb.from('teams').select('id,name,join_code,class_id,personal_for,created_at').order('created_at')),
       ok(sb.from('team_members').select('team_id,user_id,role,joined_at').order('joined_at')),
-      ok(sb.from('profiles').select('id,name')),
+      ok(sb.from('profiles').select('id,name,title,org')),
       ok(sb.from('studio_projects').select('id,team_id,name,deleted,created_at').order('created_at'))]);
     const waiting = r[0]?.developer ? await ok(sb.rpc('site_requests', {})) : 0;
     if (S.user?.id !== uid) return;
     S.role = r[0] || NOROLE; S.waiting = waiting;
     const names = S.names = new Map(p.map(x => [x.id, x.name]));
-    S.name = names.get(uid) || 'Me';
+    S.name = names.get(uid) || 'Me'; S.me = p.find(x => x.id === uid) || {};
+    const about = new Map(p.map(x => [x.id, [x.title, x.org].filter(Boolean).join(', ')]));
     const every = t.map(x => {
       const seen = {}, members = m.filter(y => y.team_id === x.id).map(y => {
         const n = names.get(y.user_id) || 'Member', c = seen[n] = (seen[n] || 0) + 1;
-        return { id: y.user_id, role: y.role, name: c > 1 ? `${n} (${c})` : n };
+        return { id: y.user_id, role: y.role, name: c > 1 ? `${n} (${c})` : n, about: about.get(y.user_id) || '' };
       });
       const k = c.find(y => y.id === x.class_id);
       return { id: x.id, name: x.personal_for ? members[0]?.name || 'Someone' : x.name, personal: !!x.personal_for, code: x.join_code, members, mine: members.some(y => y.id === uid), owner: members.some(y => y.id === uid && y.role === 'owner'),
@@ -285,9 +286,15 @@ window.makeCloud = (sb, ui) => {
     return m || 'Something went wrong. Try again.';
   }
   const auth = async q => { const { data, error } = await q; if (error) throw error; return data; };
+  // Asks for the password again, so nobody can take over an account left open on a shared computer.
+  async function prove(password) {
+    const { data } = await sb.auth.getUser(), email = data?.user?.email || S.user.email;
+    const { error } = await sb.auth.signInWithPassword({ email, password });
+    if (error) throw /invalid login/i.test(error.message) ? new Error('Your current password is not right.') : error;
+  }
   function setUser(u) {
-    if ((u?.id || null) === (S.user?.id || null)) return;
-    if (S.user) { close(); jobs = []; clashes.clear(); clearTimeout(timer); fails = 0; setStatus('saved'); S.teams = []; S.space = null; S.role = NOROLE; S.waiting = 0; S.classes = []; S.every = []; S.names = new Map(); S.name = ''; }
+    if ((u?.id || null) === (S.user?.id || null)) { if (u) S.user = u; return; }   // the email may have changed
+    if (S.user) { close(); jobs = []; clashes.clear(); clearTimeout(timer); fails = 0; setStatus('saved'); S.teams = []; S.space = null; S.role = NOROLE; S.waiting = 0; S.classes = []; S.every = []; S.names = new Map(); S.name = ''; S.me = {}; }
     S.user = u || null;
     if (!u) return ui.session();
     loadTeams().catch(e => ui.error(friendly(e))).then(() => S.user?.id === u.id && ui.session());
@@ -313,11 +320,15 @@ window.makeCloud = (sb, ui) => {
     async askInstructor() { await ok(sb.rpc('ask_instructor', {})); await loadTeams(); },
     async setInstructor(target, allowed) { await ok(sb.rpc('set_instructor', { target, allowed })); await loadTeams(); },
     overview: () => ok(sb.rpc('site_overview', {})),
+    usage: () => ok(sb.rpc('site_usage', { zone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC' })),
     async makeLeader(t, member) { await ok(sb.rpc('make_leader', { team: t, member })); await loadTeams(); },
     async changePassword(now, next) {
-      const { error } = await sb.auth.signInWithPassword({ email: S.user.email, password: now });
-      if (error) throw /invalid login/i.test(error.message) ? new Error('Your current password is not right.') : error;
-      await auth(sb.auth.updateUser({ password: next }));
+      await prove(now); await auth(sb.auth.updateUser({ password: next }));
+    },
+    // Supabase emails a link first, and the old address keeps working until it is opened. True if the change was immediate.
+    async changeEmail(now, email) {
+      await prove(now); const { user } = await auth(sb.auth.updateUser({ email }, { emailRedirectTo: here() }));
+      return user?.email?.toLowerCase() === email.toLowerCase();
     },
     pending: () => jobs.length,
     signUp: async (name, email, password) => !!(await auth(sb.auth.signUp({ email, password, options: { data: { name }, emailRedirectTo: here() } }))).session,
@@ -328,7 +339,7 @@ window.makeCloud = (sb, ui) => {
       if (jobs.length) throw new Error('Your last change is still being saved. Try again in a moment.');
       await auth(sb.auth.signOut({ scope: 'local' })); setUser(null);
     },
-    async rename(name) { await ok(sb.from('profiles').update({ name }).eq('id', S.user.id)); await loadTeams(); },
+    async saveDetails(d) { await ok(sb.from('profiles').update(d).eq('id', S.user.id)); await loadTeams(); },
     async mySpace() { if (S.space) return S.space.id; const id = await ok(sb.rpc('my_space', {})); await loadTeams(); return id; },
     async createTeam(name) { const id = await ok(sb.rpc('create_team', { team_name: name })); await loadTeams(); return id; },
     async joinTeam(code) { const id = await ok(sb.rpc('join_team', { code })); await loadTeams(); return id; },

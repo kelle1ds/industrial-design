@@ -2,7 +2,7 @@
 
 A web app that walks product design and industrial design students through a project in seven phases. It is a companion to Design Challenge Studio and works the same way, with tools for visual and physical work.
 
-**Status:** early prototype. It works without an account, saving in the browser. Signing in adds online projects and teams.
+**Status:** early prototype. Blank projects and the worked example work without an account, saving in the browser. The starter briefs need an account. Signing in also adds online projects and teams.
 
 ## Tools in each phase
 
@@ -34,7 +34,8 @@ Put the files on any web server, or open `index.html` in a browser. There is not
 - `app.js`: drawing, saving, pictures, Word files and the account screens
 - `cloud.js`: accounts, teams and syncing
 - `config.js`: which Supabase project to use
-- `supabase/001_studio.sql`: the database tables and access rules
+- `supabase/schema.sql`: the database tables and access rules
+- `supabase/002_usage_and_details.sql`: counts for the Usage section on the Site admin page, and optional details in each account
 - `tests/`: automatic tests
 
 ## Accounts and teams
@@ -42,6 +43,6 @@ Put the files on any web server, or open `index.html` in a browser. There is not
 - Online projects open on any computer. They can be personal or shared with a team.
 - Changes, votes and comments appear for teammates straight away.
 - Instructors create a class, read their teams' work, see progress and comment. They cannot change the work.
-- Accounts, teams and classes are shared with Design Challenge Studio.
+- Accounts, teams and classes are separate from Design Challenge Studio. People sign up for each app.
 
 See `SETUP.md` to set this up.

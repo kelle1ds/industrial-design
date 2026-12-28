@@ -1,31 +1,33 @@
 # Setting up accounts and teams
 
-The app works without any of this. Projects are then saved only in the browser.
+Without this, blank projects and the worked example still work, saved only in the browser. The starter briefs need an account.
 
-Accounts use the same Supabase project as Design Challenge Studio. One account, team, class and instructor approval works in both apps. Projects are kept apart.
+Industrial Design Studio has its own Supabase project, separate from Design Challenge Studio's. People sign up for each app.
 
 Do the steps in this order.
 
-1. **Check the first app.** `schema.sql` to `005_images.sql` from Design Challenge Studio must already have been run in the Supabase project.
-2. **Add the tables.** In Supabase, open SQL Editor, start a new query, paste all of `supabase/001_studio.sql` and run it once. It only adds tables whose names start with `studio_` and a private picture store called `studio`. If any part fails, nothing is changed.
-3. **Allow the web address.** Under Authentication, URL Configuration, add this site's address to Redirect URLs. Without it, links in sign-up and password emails open the other app.
-4. **Check `config.js`.** It holds the project's web address and its *publishable* key, which is meant to be public. Never put a secret key in it.
-5. **Upload the app files.**
+1. **Create a project** at [supabase.com](https://supabase.com). Choose a region near your students. Keep the database password in a password manager. The app never needs it.
+2. **Add the tables.** Open SQL Editor, start a new query, paste all of `supabase/schema.sql` and run it once. Then do the same with `supabase/002_usage_and_details.sql`. If any part of a file fails, that file changes nothing.
+3. **Set the web address.** Under Authentication, URL Configuration, enter this site's address as the Site URL and under Redirect URLs.
+4. **Connect an email account** under Authentication, Emails, SMTP Settings. Supabase's own email only reaches members of your Supabase organization. Set the minimum password length to 8.
+5. **Fill in `config.js`** with the project's web address and its *publishable* key, which is meant to be public. Never put a secret key in it.
+6. **Upload the app files.**
+7. **Choose the developer.** Create an account on the site and confirm the email. Then run `select private.make_developer('you@example.com');` in the SQL Editor with your own address. Do not save the address in this repository.
 
 ## Who can see what
 
 | Person | Can do |
 |---|---|
 | Team member | Read and change everything in the team's projects |
-| Instructor | Read and comment on projects of teams in their class, in both apps |
+| Instructor | Read and comment on projects of teams in their class |
 | Anyone else | Nothing |
 
-Entering a class code gives the instructor access to all of that team's projects in both apps. Leaving the class ends it.
+Entering a class code gives the instructor access to all of that team's projects. Leaving the class ends it.
 
 ## Limits
 
 - 100 pictures in a project, each at most 300 KB
-- 3000 pictures in the two apps together. This keeps them inside the 1 GB of storage in Supabase's free plan.
+- 3000 pictures in all. This keeps them inside the 1 GB of storage in Supabase's free plan.
 - 50 projects in a team, 3000 cards and 2000 comments in a project
 
 ## Tests
