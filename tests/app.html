@@ -176,6 +176,7 @@ try {
     const V2 = await launch(V.store); V2.c.uid = V.c.uid; V2.c.listeners.forEach(f => f('SIGNED_IN', { user: { id: V.c.uid, email: 'dee@example.com' } })); await check('The developer is warned on signing in, without opening Site admin', () => !V2.q('#room').hidden && V2.q('#room').innerText.includes('Picture storage'), () => V2.q('#room').innerText);
     V2.c.uid = null; V2.c.listeners.forEach(f => f('SIGNED_OUT', null)); await check('Signing out clears it', () => V2.q('#room').hidden); V2.f.remove(); V2.c.channels = [];
     await base.pg.query(`delete from storage.objects where name like '%/big.jpg'`); await V.click('#aload'); await check('It goes away once there is room', () => V.q('#room').hidden && !store().includes('full'), store); }
+  await V.click('#aclose'); await check('Close on Site admin goes back to the Challenge page', () => V.w.location.hash === '#overview' && !V.q('#aclose') && !!V.q('#challenges') && !V.q('nav').hidden, () => V.w.location.hash + V.text().slice(0, 200)); await V.go('admin'); await until(() => V.q('#aload') && V.text().includes('Accounts ('));
   // Your own details
   log('Only the developer is offered Site admin', (await A.click('#acct'), await wait(300), !A.q('#ag')));
   A.fill('#a-name', 'Ann'); A.fill('#a-title', 'Mechanical <b>engineering</b>'); A.fill('#a-org', 'Test State'); await A.submit('#details'); await check('Details are saved', () => !A.q('#dlg').open && A.q('#toast').textContent.includes('Details saved'), () => A.dlg());
